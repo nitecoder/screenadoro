@@ -1,0 +1,30 @@
+# Local deployment and enrollment
+control.json
+/etc/screenpeek/
+.env
+.env.*
+restore-token*
+*.pem
+*.key
+*.crt
+*.cer
+*.pfx
+*.p12
+Screenpeek-Codex-Handoff.md
+
+# Captures and local artifacts
+screenshots/
+*.jpeg
+*.jpg
+*.png
+*.webp
+*.bundle
+*.zip
+.DS_Store
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.coverage*
+htmlcov/
+test-results/
