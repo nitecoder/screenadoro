@@ -44,11 +44,22 @@ on the laptop. The installer will prompt for:
 
 The installer starts and enables screenpeekd through systemd. It creates a
 dedicated non-root daemon account and narrowly scoped sudo permission for the
-capture wrapper as the chosen desktop user. The password and certificate are
-preserved when upgrading an existing v2 installation. If upgrading, save a copy
-of your existing configuration and service before running the installer.
-The installer is not transactional; an interrupted upgrade may require rerunning
-it to restart the service.
+capture wrapper as the chosen desktop user. Existing Web v3 configuration and TLS files are retained. Check older
+installations separately before attempting migration. Confirm the replacement
+list, including any standalone CLI, and verify the displayed certificate names.
+The installer stages the code, checks the TLS pair and password verifier, and
+backs up managed files under a root-only /var/backups/screenpeek.* directory.
+After starting the service it checks the HTTPS login page against the staged
+certificate. You must still verify browser trust and the chosen hostname.
+
+On a deployment error the installer attempts to restore the previous files
+and service state. Package changes, the service account and UFW changes remain.
+Review UFW separately. A power loss or forced termination may require manual
+recovery. Stop the service, inspect the backup's state and mirrored paths,
+restore prior files with ownership and modes, remove only newly installed files,
+reload systemd and restore the recorded enablement and running state. Check the
+listener and logs before retrying. Protect backups as private keys and remove
+obsolete copies after acceptance.
 
 If pacman reports missing packages due to stale mirrors/databases, complete a
 normal CachyOS full update first, rather than doing a partial upgrade.
