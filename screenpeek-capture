@@ -1,0 +1,8 @@
+#!/bin/sh
+# Runs as the selected, already-authorized desktop account.
+set -eu
+uid=$(/usr/bin/id -u)
+[ "$uid" != 0 ] || exit 1
+export XDG_RUNTIME_DIR="/run/user/$uid"
+export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+exec /usr/bin/python /usr/local/bin/screenpeek capture
