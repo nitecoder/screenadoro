@@ -2,7 +2,11 @@
 
 The eight release files match the supplied ZIP. The first Git commit contains only those files. The handoff includes local account and network details and stays outside version control.
 
-## Evidence
+## Follow-up after owner review
+
+The findings below describe the original archive. Installer preflight, backups, attempted rollback, bounded capture pipes and helper timeout, lock-error recovery tests and persistent stale labeling are now implemented. Keep the existing network checks without adding CIDR detection. The hidden-tab first request is deferred as a product change. Use Refresh if needed. No new session-transition tracking was added. Browser expiry still takes effect on the next request. Packaging and publishing follow supervised acceptance.
+
+## Baseline evidence
 
 Run these separately from the source root. The original protocol script runs its assertions only when executed directly.
 

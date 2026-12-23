@@ -2,6 +2,10 @@
 from pathlib import Path
 import json
 import shutil
+import socket
+import ssl
+import threading
+from unittest.mock import patch
 import subprocess
 import sys
 import tempfile
@@ -60,6 +64,38 @@ exit 17
                             "-subj", "/CN=localhost", "-out", "server.crt", "-keyout",
                             "server.key"], cwd=tmp, check=True, capture_output=True)
             self.assertEqual(validate(), 0)
+            self.check_readiness(tmp)
             subprocess.run(["openssl", "genrsa", "-out", "server.key", "2048"],
                            cwd=tmp, check=True, capture_output=True)
             self.assertNotEqual(validate(), 0)
+
+    def check_readiness(self, tmp):
+        # Exercise the real TLS handshake and HTTP probe over an in-memory socket pair.
+        check = SCRIPT.split("<<'PYREADY'\n")[1].split("\nPYREADY")[0]
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        cert = Path(tmp) / "server.crt"
+        context.load_cert_chain(cert, Path(tmp) / "server.key")
+        class LocalSocket(socket.socket):
+            def setsockopt(self, level, option, *args):
+                if (level, option) != (socket.IPPROTO_TCP, socket.TCP_NODELAY):
+                    super().setsockopt(level, option, *args)
+
+        local, server = socket.socketpair()
+        client = LocalSocket(fileno=local.detach())
+        server.settimeout(3)
+
+        def serve():
+            with context.wrap_socket(server, server_side=True) as stream:
+                stream.recv(4096)
+                stream.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 17\r\n\r\n<form id="login">')
+
+        thread = threading.Thread(target=serve)
+        thread.start()
+        try:
+            with patch.object(sys, "argv", ["probe", "127.0.0.1", "18443", str(cert)]), \
+                    patch.object(socket, "create_connection", return_value=client), \
+                    patch("time.sleep"):
+                exec(check, {})
+        finally:
+            client.close()
+            thread.join(4)

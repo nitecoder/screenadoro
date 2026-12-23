@@ -156,7 +156,13 @@ selection are not yet implemented.
 ## Tests
 
     python test_protocol.py
+    python -m unittest -v test_m1 test_install test_viewer
     bash -n install.sh
+    sh -n screenpeek-capture
+
+The installer tests use temporary files, simulated system commands, and an
+isolated TLS socket pair. The TLS test requires OpenSSL. The viewer test uses
+Node.js or macOS JavaScriptCore with a simulated DOM. Check for skipped tests.
 
 Application tests use synthetic screenshot bytes, not a real display. They
 check authentication, session handling, cross-origin checks, logout and rate
