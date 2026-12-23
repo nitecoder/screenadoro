@@ -13,6 +13,7 @@ from http.cookies import SimpleCookie, CookieError
 import os
 from pathlib import Path
 import secrets
+import selectors
 import re
 import subprocess
 import time
@@ -69,15 +70,55 @@ def validate_user(user):
     return user
 
 
+CAPTURE_TIMEOUT = 125
+MAX_STDERR = 64 * 1024
+
+
+def run_capture():
+    """Drain both pipes concurrently under a shared deadline and size limits."""
+    deadline = time.monotonic() + CAPTURE_TIMEOUT
+    image, errors = bytearray(), bytearray()
+    with subprocess.Popen(CAPTURE, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE) as proc, selectors.DefaultSelector() as pipes:
+        try:
+            pipes.register(proc.stdout, selectors.EVENT_READ, (image, MAX_JPEG))
+            pipes.register(proc.stderr, selectors.EVENT_READ, (errors, MAX_STDERR))
+            while pipes.get_map():
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise subprocess.TimeoutExpired(CAPTURE, CAPTURE_TIMEOUT)
+                for key, _ in pipes.select(remaining):
+                    buf, limit = key.data
+                    chunk = os.read(key.fd, min(65536, limit - len(buf) + 1))
+                    if not chunk:
+                        pipes.unregister(key.fileobj)
+                    elif len(buf) + len(chunk) > limit:
+                        raise OverflowError("capture output limit")
+                    else:
+                        buf.extend(chunk)
+            code = proc.wait(timeout=max(0, deadline - time.monotonic()))
+            return subprocess.CompletedProcess(CAPTURE, code, bytes(image), bytes(errors))
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+
+
 def capture_image():
     # Fixed command; all permission checks and the visible notification remain in Screenpeek.
     try:
-        result = subprocess.run(CAPTURE, stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=125, check=False)
+        result = run_capture()
+    except OverflowError:
+        return 502, b"Capture output too large"
     except subprocess.TimeoutExpired:
         return 504, b"Capture timed out"
     except OSError:
         return 503, b"Capture service unavailable"
+    if result.returncode in (124, 137):
+        return 504, b"Capture timed out"
     if result.returncode:
         err = result.stderr.lower()
         if any(x in err for x in [b"locked", b"no_session", b"no_eligible_session", b"session_changed"]):
