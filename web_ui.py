@@ -10,7 +10,7 @@ LOGIN = (BASE_HEAD + """<body class="login-layout"><main class="login-card">
 <p id="status" role="status" aria-live="polite"></p></form></main>
 <script src="/login.js" defer></script></body></html>""").encode()
 VIEWER = (BASE_HEAD + """<body class="viewer-layout"><header>
-<div><h1>Screenpeek</h1><p id="capture-info" class="sub">No screenshot yet</p></div>
+<div><h1>Screenpeek</h1><p class="sub"><strong id="stale" role="status" hidden>Stale image | </strong><span id="capture-info">No screenshot yet</span></p></div>
 <div class="controls"><label for="interval">Auto-refresh</label><select id="interval">
 <option value="0">Off</option><option value="30">30 seconds</option>
 <option value="60">1 minute</option><option value="120">2 minutes</option>
@@ -25,7 +25,7 @@ VIEWER = (BASE_HEAD + """<body class="viewer-layout"><header>
 STYLE = b"""*{box-sizing:border-box}body{margin:0;font:15px system-ui,-apple-system,sans-serif;color:#16212d;background:#f5f7fa}
 h1{font-size:23px;letter-spacing:-.5px;margin:0;font-weight:650}
 .sub{color:#526173;font-size:13px;margin:5px 0 0}
-label{font-weight:600}input,button,select{font:inherit;border:1px solid #c9d2dd;border-radius:7px;padding:10px 12px}
+#stale{color:#a12828}label{font-weight:600}input,button,select{font:inherit;border:1px solid #c9d2dd;border-radius:7px;padding:10px 12px}
 input,select{background:#fff;color:inherit}
 button{background:#145abf;color:#fff;border-color:#145abf;cursor:pointer;font-weight:600}
 button.secondary{background:#fff;color:#334155;border-color:#c9d2dd}
@@ -54,10 +54,11 @@ form.addEventListener('submit',async e=>{
 });"""
 VIEWER_JS = b"""'use strict';
 const refresh=document.getElementById('refresh'), logout=document.getElementById('logout'), interval=document.getElementById('interval'), image=document.getElementById('image'), empty=document.getElementById('empty'), status=document.getElementById('status'), info=document.getElementById('capture-info');
+const stale=document.getElementById('stale');
 let busy=false, timer=null, imageUrl=null, ended=false;
 const headers={'X-Screenpeek-Request':'1'};
 function stopTimer(){if(timer!==null){clearTimeout(timer);timer=null;}}
-function clearImage(){if(imageUrl){URL.revokeObjectURL(imageUrl);imageUrl=null;}image.removeAttribute('src');image.hidden=true;empty.hidden=false;}
+function clearImage(){stale.hidden=true;info.textContent='No screenshot yet';if(imageUrl){URL.revokeObjectURL(imageUrl);imageUrl=null;}image.removeAttribute('src');image.hidden=true;empty.hidden=false;}
 function schedule(){
   stopTimer();if(!ended&&!busy&&!document.hidden&&Number(interval.value)>0){timer=setTimeout(capture,Number(interval.value)*1000);}
 }
@@ -75,11 +76,11 @@ async function capture(){
     const candidate=URL.createObjectURL(blob);
     try{const probe=new Image();probe.src=candidate;await probe.decode();if(ended){URL.revokeObjectURL(candidate);return;}
       if(imageUrl)URL.revokeObjectURL(imageUrl);imageUrl=candidate;
-      image.src=imageUrl;image.hidden=false;empty.hidden=true;
+      image.src=imageUrl;image.hidden=false;stale.hidden=true;empty.hidden=true;
       info.textContent=probe.naturalWidth+' x '+probe.naturalHeight+' | Received '+new Date().toLocaleString();
       status.textContent='Screenshot received.';
     }catch(e){URL.revokeObjectURL(candidate);throw e;}
-  }catch(e){if(!ended){status.textContent=(e.message||'Capture failed.')+(imageUrl?' Last successful screenshot retained.':'');}}
+  }catch(e){if(!ended){stale.hidden=!imageUrl;status.textContent=(e.message||'Capture failed.')+(imageUrl?' Last successful screenshot retained.':'');}}
   finally{busy=false;refresh.disabled=false;schedule();}
 }
 refresh.addEventListener('click',capture);
