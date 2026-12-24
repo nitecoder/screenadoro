@@ -46,10 +46,31 @@ preflight() {
     fi
 }
 
+install_missing_packages() {
+    local package
+    local -a required=(
+        python uvicorn python-gobject pipewire gstreamer gst-plugin-pipewire
+        gst-plugins-base gst-plugins-good sudo openssl curl
+    )
+    local -a missing=()
+
+    # --needed alone can upgrade individual members of a version-locked stack.
+    for package in "${required[@]}"; do
+        if ! pacman -Qq "$package" >/dev/null 2>&1; then
+            missing+=("$package")
+        fi
+    done
+    if (( ${#missing[@]} == 0 )); then return; fi
+
+    echo "Missing packages: ${missing[*]}"
+    confirm 'Install these packages with pacman?'
+    if ! pacman -S --needed "${missing[@]}"; then
+        die 'Package installation failed. For version conflicts, complete a full CachyOS update before retrying.'
+    fi
+}
+
 dependencies() {
-    confirm 'Install required packages with pacman?'
-    pacman -S --needed python uvicorn python-gobject pipewire gst-plugin-pipewire \
-        gst-plugins-good gstreamer sudo openssl curl
+    install_missing_packages
     /usr/bin/python -I - <<'PY'
 import gi, uvicorn
 gi.require_version("Gst", "1.0")

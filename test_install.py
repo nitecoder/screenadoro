@@ -14,6 +14,54 @@ SCRIPT = Path(__file__).with_name("install.sh").read_text()
 
 
 class Installer(unittest.TestCase):
+    def test_missing_packages_only(self):
+        # Model an installed GStreamer stack pinned to an older release.
+        script = """
+source "$1"
+absent=$2
+install_status=$3
+confirm() { echo confirm; }
+pacman() {
+    case $1 in
+        -Qq) [[ " $absent " != *" $2 "* ]] ;;
+        -S) echo "$*"; return "$install_status" ;;
+        *) exit 99 ;;
+    esac
+}
+install_missing_packages
+"""
+        for absent, status in [
+            ("", 0),
+            ("uvicorn", 0),
+            ("uvicorn python-gobject", 0),
+            ("gst-plugins-good", 1),
+        ]:
+            with self.subTest(absent=absent):
+                result = subprocess.run(
+                    [
+                        "bash",
+                        "-c",
+                        script,
+                        "test",
+                        str(Path(__file__).with_name("install.sh")),
+                        absent,
+                        str(status),
+                    ],
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(result.returncode, status, result.stderr)
+                if absent:
+                    self.assertEqual(
+                        result.stdout.splitlines(),
+                        [f"Missing packages: {absent}", "confirm", f"-S --needed {absent}"],
+                    )
+                else:
+                    self.assertEqual(result.stdout, "")
+                if status:
+                    self.assertIn("full CachyOS update", result.stderr)
+
     def test_rollback_restores_previous_files_and_service(self):
         rollback = SCRIPT[
             SCRIPT.index("rollback() {") : SCRIPT.index(

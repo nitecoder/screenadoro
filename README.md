@@ -19,10 +19,14 @@ installer before running it. Replace the example filename below with yours.
 
 If you already have a source checkout, run the same installer from its root.
 
-The installer uses pacman to download dependencies, so the laptop needs
-network access. No Git or Make installation is needed on the laptop.
+The installer asks pacman to install only missing packages. Network access is
+needed for downloads. No Git or Make installation is needed on the laptop.
 
     sudo bash install.sh
+
+If pacman reports a version conflict, review its transaction and complete a
+normal full CachyOS update before retrying. The installer never launches a
+system upgrade. Keep GStreamer and its plugins at compatible versions.
 
 Choose the laptop's LAN IPv4 address, port (default 18443), a unique password
 (at least 16 characters) and optionally a trusted UFW source. Open the printed
