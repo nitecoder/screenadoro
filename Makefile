@@ -17,3 +17,6 @@ dist:
 	tar -tzf "$$tmp" >/dev/null; \
 	mv "$$tmp" "dist/$$name.tar.gz"; \
 	echo "Created dist/$$name.tar.gz"
+
+clean:
+	[ -d dist ] && rm dist/*
