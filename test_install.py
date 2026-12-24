@@ -122,6 +122,20 @@ exit 17
                 ],
             )
 
+    def test_fresh_setup_prompts_only_for_port_and_password(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            staged = Path(tmp) / "new"
+            with (
+                patch("builtins.input", side_effect=[""]),
+                patch("builtins.print"),
+                patch.object(
+                    settings, "make_password", return_value={"salt": "00" * 16, "hash": "00" * 32}
+                ),
+            ):
+                settings.prepare(Path(tmp) / "absent", staged)
+            config = settings.load_config(staged)
+            self.assertEqual((config["bind"], config["port"]), ("0.0.0.0", 18443))
+
     def test_upgrade_preserves_address_and_verifier(self):
         with tempfile.TemporaryDirectory() as tmp:
             source, staged = Path(tmp) / "old", Path(tmp) / "new"
@@ -144,7 +158,7 @@ exit 17
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
 
-            def prepare(name, source="empty", address="127.0.0.1", success=True):
+            def prepare(name, source="empty", hostname="cachy", success=True):
                 stage = root / name
                 stage.mkdir()
                 result = subprocess.run(
@@ -154,14 +168,14 @@ exit 17
                         """
                     source "$1"
                     umask 077
-                    stage=$2 config_dir=$3 host=cachy bind=$4
+                    stage=$2 config_dir=$3 host=$4
                     prepare_tls
                 """,
                         "test",
                         str(Path(__file__).with_name("install.sh")),
                         str(stage),
                         str(root / source),
-                        address,
+                        hostname,
                     ],
                     check=False,
                     capture_output=True,
@@ -174,7 +188,20 @@ exit 17
             second = prepare("second", "first")
             for item in ("server.key", "server.crt"):
                 self.assertEqual((first / item).read_bytes(), (second / item).read_bytes())
-            prepare("changed-ip", "first", "127.0.0.2", False)
+            names = subprocess.check_output(
+                [
+                    "openssl",
+                    "x509",
+                    "-in",
+                    first / "server.crt",
+                    "-noout",
+                    "-ext",
+                    "subjectAltName",
+                ],
+                text=True,
+            )
+            self.assertEqual(names.splitlines()[-1].strip(), "DNS:cachy, DNS:cachy.local")
+            prepare("renamed", "first", "other", False)
             another = prepare("another")
             shutil.copy(another / "server.key", first / "server.key")
             prepare("mismatch", "first", success=False)

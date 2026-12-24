@@ -28,10 +28,17 @@ If pacman reports a version conflict, review its transaction and complete a
 normal full CachyOS update before retrying. The installer never launches a
 system upgrade. Keep GStreamer and its plugins at compatible versions.
 
-Choose the laptop's LAN IPv4 address, port (default 18443), a unique password
-(at least 16 characters) and optionally a trusted UFW source. Open the printed
-HTTPS address. For example, use `https://cachy:18443/` if the laptop name
-resolves on your network, or use the printed IP address.
+Choose the HTTPS port (default 18443), a unique password (at least 16
+characters) and optionally a trusted viewing device or network for UFW.
+Fresh installations listen on all IPv4 interfaces so a DHCP address change
+does not require reconfiguration. Limit access with a firewall, especially
+when using the laptop away from home. The optional source IP is the viewer's
+address.
+
+Open the laptop's short hostname, for example `https://cachy:18443/`, or
+`https://cachy.local:18443/` where mDNS works. The certificate does not
+configure name resolution. Use a name your viewing device can resolve.
+A numeric IP URL will fail the certificate name check.
 
 **Before entering a password**, compare the SHA-256 certificate fingerprint
 shown by the browser with the one printed in the trusted installer terminal.
@@ -42,8 +49,7 @@ on the laptop, run
     sudo openssl x509 -in /etc/screenpeek/server.crt -noout -fingerprint -sha256 -enddate
 
 Keep the private key on the laptop. The generated certificate covers the
-short hostname and chosen IPv4 address for 365 days. Reserve that address
-in DHCP if possible.
+short hostname and its .local name for 365 days.
 
 The installer uses pacman, creates a non-root screenpeekd account and installs
 a systemd service. The only sudo grant is for the root-owned
@@ -81,6 +87,10 @@ after 20 idle minutes or two hours total. Responses use no-store.
     sudo systemctl disable --now screenpeekd
 
 Upgrades keep the bind address, port, password verifier and TLS pair.
+An existing fixed bind remains fixed. To migrate it, review firewall access,
+back up control.json and set its `bind` to `0.0.0.0` before reinstalling.
+Review any old IP-specific UFW rule separately. If the old certificate
+lacks the .local name, renew it to use that name.
 Older account and transport fields are removed. If you used the HTTP build,
 rotate its password since it previously traveled in cleartext. To rotate,
 stop the service, move control.json into root-only storage and rerun setup.

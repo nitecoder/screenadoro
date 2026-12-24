@@ -26,7 +26,7 @@ def main():
                 """
             source "$1"
             umask 077
-            stage=$2 config_dir=$2 host=localhost bind=127.0.0.1
+            stage=$2 config_dir=$2 host=localhost
             prepare_tls
         """,
                 "test",
@@ -84,7 +84,27 @@ def run_test(directory):
                     if server.started:
                         break
                     time.sleep(0.05)
-                page.goto(f"https://127.0.0.1:{port}/")
+                # Test both certificate names against loopback without changing system DNS.
+                for name in ("localhost", "localhost.local"):
+                    subprocess.run(
+                        [
+                            "curl",
+                            "-q",
+                            "--noproxy",
+                            "*",
+                            "--fail",
+                            "--silent",
+                            "--show-error",
+                            "--cacert",
+                            str(cert),
+                            "--resolve",
+                            f"{name}:{port}:127.0.0.1",
+                            f"https://{name}:{port}/",
+                        ],
+                        check=True,
+                        stdout=subprocess.DEVNULL,
+                    )
+                page.goto(f"https://localhost:{port}/")
                 page.fill("#password", "wrong")
                 page.click("#sign-in")
                 expect(page.locator("#status")).to_have_text("Incorrect password")

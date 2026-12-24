@@ -30,8 +30,8 @@ def make_password():
 
 def validate_address(bind, port):
     ip = ipaddress.IPv4Address(bind)
-    if ip.is_unspecified or ip.is_multicast or not (ip.is_private or ip.is_loopback):
-        raise SystemExit("Use a private IPv4 address or loopback.")
+    if not (ip.is_unspecified or ip.is_private) or ip.is_multicast:
+        raise SystemExit("Use 0.0.0.0, a private IPv4 address or loopback.")
     if not 1024 <= port <= 65535:
         raise SystemExit("Use an unprivileged port (1024–65535).")
 
@@ -52,8 +52,7 @@ def prepare(source, destination):
         config.pop("capture_user", None)
         config.pop("transport", None)
     else:
-        print("Laptop LAN IPv4 address: ", file=sys.stderr, end="", flush=True)
-        bind = input().strip()
+        bind = "0.0.0.0"
         print("HTTPS port [18443]: ", file=sys.stderr, end="", flush=True)
         port = int(input() or 18443)
         validate_address(bind, port)

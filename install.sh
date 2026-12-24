@@ -93,11 +93,10 @@ prepare_tls() {
         [[ $host =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]] || die 'Invalid hostname.'
         openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 \
             -noenc -sha256 -days 365 -keyout "$key" -out "$cert" -subj "/CN=$host" \
-            -addext "subjectAltName=DNS:$host,IP:$bind" \
+            -addext "subjectAltName=DNS:$host,DNS:$host.local" \
             -addext 'basicConstraints=critical,CA:FALSE' -addext 'extendedKeyUsage=serverAuth'
     fi
-    # Validate both browser addresses, validity dates and matching private key.
-    openssl verify -trusted "$cert" -partial_chain -purpose sslserver -verify_ip "$bind" "$cert"
+    # Older certificates may cover only the short name and a previous IP.
     openssl verify -trusted "$cert" -partial_chain -purpose sslserver -verify_hostname "$host" "$cert"
     python3 -I - "$cert" "$key" <<'PY'
 import ssl, sys
@@ -111,7 +110,6 @@ prepare_files() {
     local address
     install -m 0600 screenpeekd.py settings.py web_ui.py screenpeek.py screenpeek-capture "$unit" "$stage/"
     /usr/bin/python -I -m py_compile "$stage/"*.py "$stage/screenpeek-capture"
-    if [[ ! -e $config_dir/control.json ]]; then ip -4 -br address; fi
     address=$(/usr/bin/python "$stage/settings.py")
     read -r bind port <<< "$address"
     host=$(uname -n)
@@ -198,8 +196,10 @@ rollback() {
 }
 
 deploy() {
+    local destination=$bind
+    if [[ $bind == 0.0.0.0 ]]; then destination=any; fi
     if [[ -n $net ]]; then
-        ufw allow from "$net" to "$bind" port "$port" proto tcp comment 'Screenpeek HTTPS'
+        ufw allow from "$net" to "$destination" port "$port" proto tcp comment 'Screenpeek HTTPS'
         echo 'Firewall changes are retained even if deployment fails. Review UFW separately.'
     fi
     trap rollback EXIT
@@ -221,9 +221,12 @@ deploy() {
 }
 
 check_service() {
+    # Verify TLS locally without depending on DNS or mDNS during installation.
+    local target=$bind
+    if [[ $bind == 0.0.0.0 ]]; then target=127.0.0.1; fi
     for _ in {1..10}; do
         if curl -q --noproxy '*' --silent --fail --max-time 2 --cacert "$stage/server.crt" \
-            "https://$bind:$port/" | grep -q 'id="login"'; then
+            --resolve "$host:$port:$target" "https://$host:$port/" | grep -q 'id="login"'; then
             systemctl is-active "$unit"
             return
         fi
@@ -240,6 +243,11 @@ main() {
     stage=$(mktemp -d /run/screenpeek.XXXXXXXX)
     trap 'rm -rf -- "$stage"' EXIT
     prepare_files
+    if [[ $bind == 0.0.0.0 ]]; then
+        echo 'Listening on all IPv4 interfaces. Restrict access to trusted devices with the firewall.'
+    else
+        echo "Keeping the existing listener on $bind."
+    fi
     choose_firewall
     confirm "Deploy Screenpeek at https://$host:$port/ and enable the service?"
     save_installation
@@ -247,7 +255,11 @@ main() {
     check_service
     trap - INT TERM
     trap 'rm -rf -- "$stage"' EXIT
-    echo "Open https://$host:$port/ or https://$bind:$port/"
+    echo "Open https://$host:$port/"
+    if openssl verify -trusted "$stage/server.crt" -partial_chain -verify_hostname "$host.local" \
+            "$stage/server.crt" >/dev/null 2>&1; then
+        echo "With mDNS you can also use https://$host.local:$port/"
+    fi
     echo 'Verify the SHA-256 fingerprint before signing in. Approve sharing locally in KDE.'
 }
 
