@@ -1,6 +1,6 @@
 # The installer runs as root. Ship only the reviewed files from a single commit.
 DIST_FILES := README.md install.sh screenpeekd.service screenpeek-capture \
-              screenpeek.py screenpeekd.py settings.py web_ui.py
+              screenpeek.py screenpeekd.py settings.py web_ui.py timeline.js
 
 .PHONY: dist
 dist:

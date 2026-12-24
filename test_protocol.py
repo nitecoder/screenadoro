@@ -74,7 +74,10 @@ async def test():
         assert b"Secure" in c and c.startswith(b"__Host-screenpeek=")
         assert all(x in c for x in [b"HttpOnly", b"SameSite=Strict", b"Path=/"])
         cookie = c.split(b";")[0]
-        assert b"Auto-refresh" in (await call(app, "/view", cookie=cookie))[2]
+        viewer = (await call(app, "/view", cookie=cookie))[2]
+        assert b"Auto-refresh" not in viewer and b'id="interval"' not in viewer
+        assert b'id="message-form"' in viewer.split(b"</header>")[0]
+        assert b'id="refresh"' in viewer
         assert (await call(app, "/v1/screenshot", "GET", cookie=cookie))[0] == 405
         assert (await call(app, "/v1/screenshot", "POST", cookie=cookie, marker=False))[0] == 403
         status, h, body = await call(app, "/v1/screenshot", "POST", cookie=cookie)

@@ -25,7 +25,6 @@ async function fetch(){
   if(image.hidden||!stale.hidden||!timestamp.includes('Received'))throw Error('initial');
   ok=false;
   await capture();
-  interval.value='0'; interval.change();
   if(stale.hidden||info.textContent!==timestamp||image.hidden)throw Error('stale');
   ok=true;
   await capture();

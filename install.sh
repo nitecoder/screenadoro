@@ -7,7 +7,7 @@ config_dir=/etc/screenpeek
 app_dir=/opt/screenpeekd
 files=(
     "$config_dir"/{control.json,server.crt,server.key}
-    "$app_dir"/{screenpeekd,settings,web_ui}.py
+    "$app_dir"/{screenpeekd,settings,web_ui}.py "$app_dir/timeline.js"
     /usr/local/bin/{screenpeek,screenpeek-capture}
     /etc/sudoers.d/screenpeekd "/etc/systemd/system/$unit"
 )
@@ -68,7 +68,7 @@ install_missing_packages() {
     local package
     local -a required=(
         python uvicorn python-gobject pipewire gstreamer gst-plugin-pipewire
-        gst-plugins-base gst-plugins-good sudo openssl curl
+        gst-plugins-base gst-plugins-good sudo openssl curl pyside6 qt6-svg qt6-wayland
     )
     local -a missing=()
 
@@ -93,6 +93,7 @@ dependencies() {
 import gi, uvicorn
 gi.require_version("Gst", "1.0")
 from gi.repository import Gst
+from PySide6 import QtWidgets, QtSvgWidgets
 PY
     if ! getent passwd screenpeekd >/dev/null; then
         local nologin
@@ -125,7 +126,7 @@ PY
 
 prepare_files() {
     local address
-    install -m 0600 screenpeekd.py settings.py web_ui.py screenpeek.py screenpeek-capture "$unit" "$stage/"
+    install -m 0600 screenpeekd.py settings.py web_ui.py timeline.js screenpeek.py screenpeek-capture "$unit" "$stage/"
     /usr/bin/python -I -m py_compile "$stage/"*.py "$stage/screenpeek-capture"
     address=$(/usr/bin/python "$stage/settings.py")
     read -r bind port <<< "$address"
@@ -133,7 +134,7 @@ prepare_files() {
     host=${host%%.*}
     prepare_tls
 
-    printf 'screenpeekd ALL=(root) NOPASSWD: /usr/local/bin/screenpeek-capture ""\n' > "$stage/screenpeekd"
+    printf 'screenpeekd ALL=(root) NOPASSWD: /usr/local/bin/screenpeek-capture "", /usr/local/bin/screenpeek-capture message\n' > "$stage/screenpeekd"
     chmod 440 "$stage/screenpeekd"
     quiet_check visudo -cf "$stage/screenpeekd"
 }
@@ -226,7 +227,7 @@ deploy() {
     install -d -o root -g screenpeekd -m 0750 "$config_dir"
     install -d -o root -g root -m 0755 "$app_dir"
     install -o root -g screenpeekd -m 0640 "$stage"/{control.json,server.crt,server.key} "$config_dir/"
-    install -o root -g root -m 0644 "$stage"/{screenpeekd,settings,web_ui}.py "$app_dir/"
+    install -o root -g root -m 0644 "$stage"/{screenpeekd,settings,web_ui}.py "$stage/timeline.js" "$app_dir/"
     install -o root -g root -m 0755 "$stage/screenpeek.py" /usr/local/bin/screenpeek
     install -o root -g root -m 0755 "$stage/screenpeek-capture" /usr/local/bin/screenpeek-capture
     install -o root -g root -m 0440 "$stage/screenpeekd" /etc/sudoers.d/screenpeekd

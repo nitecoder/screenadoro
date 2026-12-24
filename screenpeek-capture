@@ -13,8 +13,8 @@ def loginctl(*args):
 
 
 def main():
-    if len(sys.argv) != 1 or os.getuid() != 0:
-        raise SystemExit("Expected a no-argument service invocation")
+    if sys.argv[1:] not in ([], ["message"]) or os.getuid() != 0:
+        raise SystemExit("Invalid service invocation")
     session = loginctl("show-seat", "seat0", "-p", "ActiveSession", "--value")
     if not session or not session.isalnum():
         raise SystemExit("NO_SESSION")
@@ -32,7 +32,7 @@ def main():
     runtime = f"/run/user/{uid}"
     os.execve("/usr/bin/timeout", [
         "timeout", "--kill-after=2s", "120s", "/usr/bin/python", "-I",
-        "/usr/local/bin/screenpeek", "capture",
+        "/usr/local/bin/screenpeek", "message" if sys.argv[1:] else "capture",
     ], {"HOME": user.pw_dir, "USER": user.pw_name, "LOGNAME": user.pw_name,
         "PATH": "/usr/bin", "XDG_RUNTIME_DIR": runtime,
         "DBUS_SESSION_BUS_ADDRESS": f"unix:path={runtime}/bus",

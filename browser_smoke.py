@@ -5,6 +5,7 @@ import hashlib
 import secrets
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -111,25 +112,79 @@ def run_test(directory):
                 page.fill("#password", password)
                 page.click("#sign-in")
                 expect(page.locator("#capture-info")).to_contain_text("32 x 24")
-                expect(page.locator("#interval")).to_have_value("0")
+                expect(page.locator("#interval")).to_have_count(0)
                 expect(page.locator("#image")).to_be_visible()
                 (cookie,) = page.context.cookies()
                 assert cookie["secure"] and cookie["httpOnly"] and cookie["name"] == daemon.COOKIE
                 capture.assert_called_once()
                 page.click("#refresh")
                 expect(page.locator("#stale")).to_be_visible()
-                page.select_option("#interval", "30")
-                expect(page.locator("#stale")).to_be_visible()
                 time.sleep(5.1)
                 capture.return_value = (403, b"Screen capture authorization required")
                 page.click("#refresh")
-                expect(page.locator("#interval")).to_have_value("0")
                 expect(page.locator("#status")).to_contain_text("authorization required")
+                previous_calls = capture.call_count
+                capture.return_value = (200, frame)
+                expect(page.locator(".shot")).to_have_count(1)
+                with page.expect_download() as current:
+                    page.click("#download")
+                assert current.value.path().read_bytes() == frame
+                page.click(".shot")
+                expect(page.locator("#saved-image")).to_be_visible()
+                with page.expect_download() as saved:
+                    page.click("#saved-download")
+                assert saved.value.path().read_bytes() == frame
+                page.click("#saved-pin")
+                expect(page.locator("#saved-pin")).to_have_text("Unpin")
+                page.click("#close-preview")
+                assert capture.call_count == previous_calls
+                with patch.object(
+                    daemon,
+                    "CAPTURE",
+                    [
+                        sys.executable,
+                        "-I",
+                        "-c",
+                        "import sys,json; assert json.load(sys.stdin)['mode']=='shark'; print('sent');print('ack')",
+                    ],
+                ):
+                    expect(page.locator("header #message-text")).to_be_visible()
+                    page.click('[data-text="Dinner is ready!"]')
+                    expect(page.locator("#message-text")).to_have_value("Dinner is ready!")
+                    page.select_option("#mode", "shark")
+                    page.fill("#message-text", "Dinner <now>!")
+                    page.click("#send")
+                    expect(page.locator(".entry.message")).to_contain_text("Dinner <now>!")
+                    expect(page.locator(".entry.ack")).to_contain_text("Acknowledged")
+                assert capture.call_count == previous_calls
+                for width in (1280, 390):
+                    page.set_viewport_size({"width": width, "height": 820})
+                    expect(page.locator("header #send")).to_be_visible()
+                    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                page.click("#filter")
+                expect(page.locator(".entry")).to_have_count(1)
+                page.click("#filter")
+                time.sleep(5.1)
+                page.reload()
+                expect(page.locator(".entry")).to_have_count(3)
+                page.click("#refresh")
+                expect(page.locator(".shot")).to_have_count(2)
+                # Advance the browser clock beyond the retention period, then reopen.
+                page.add_init_script("const realNow=Date.now; Date.now=()=>realNow()+86401000;")
+                page.reload()
+                expect(page.locator(".entry")).to_have_count(1)
+                expect(page.locator(".entry")).to_contain_text("Unpin")
+                page.click(".shot")
+                page.once("dialog", lambda dialog: dialog.accept())
+                page.click("#saved-pin")
+                expect(page.locator(".entry")).to_have_count(0)
                 page.click("#logout")
                 expect(page.locator("#password")).to_be_visible()
                 assert not page.context.cookies()
                 assert not app.sessions
-                print("PASS: Chrome HTTPS login, JPEG, cooldown, stale state, denial, logout")
+                print(
+                    "PASS: Chrome HTTPS login, JPEG, cooldown, stale state, denial, timeline, downloads, ack, expiry, logout"
+                )
             finally:
                 server.should_exit = True
                 thread.join(5)

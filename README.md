@@ -1,7 +1,8 @@
 # Screenpeek Web
 
 Open a browser, sign in and request a snapshot of the active local KDE Wayland
-desktop. Screenpeek provides no remote input, audio or screenshot archive.
+desktop, send a message and review the last day in the browser timeline.
+Screenpeek provides no remote keyboard or mouse input, audio or server-side image archive.
 
 Screenpeek generates its own HTTPS certificate. No domain registration,
 external certificate provider or separate enrollment step is needed. Restrict
@@ -52,10 +53,11 @@ Keep the private key on the laptop. The generated certificate covers the
 short hostname and its .local name for 365 days.
 
 The installer uses pacman, creates a non-root screenpeekd account and installs
-a systemd service. The only sudo grant is for the root-owned
-`/usr/local/bin/screenpeek-capture` with no arguments. It obtains the active
+a systemd service. The sudo grant permits only the root-owned
+`/usr/local/bin/screenpeek-capture` with either no arguments for capture or
+the single literal argument `message`. The helper obtains the active
 seat0 session from logind, switches groups and UID, then starts the capture
-backend as that desktop user. Neither the browser nor the configuration
+backend as that desktop user. Message text is passed through stdin. Neither the browser nor the configuration
 selects an account. The backend checks for an active, local, unlocked Wayland
 user session before requesting access and around frame acquisition.
 
@@ -72,12 +74,49 @@ The desktop user can revoke access in KDE. Running `screenpeek forget` as
 that user removes the local restore token. A later request can prompt again.
 Optional `screenpeek enroll` requests persistent approval locally.
 
-Sign-in requests the first screenshot. Refresh requests another. Auto-refresh
-defaults off, pauses when hidden and switches off on authorization failure
-or timeout. If sign-in finishes in a hidden tab, click Refresh when returning.
+Sign-in requests the first screenshot. After that, only **Refresh** requests
+another. If sign-in finishes in a hidden tab, click Refresh when returning.
 A failed refresh marks the prior image stale. Sign out clears the current tab.
 Other tabs can retain their last image until the next request. Sessions expire
 after 20 idle minutes or two hours total. Responses use no-store.
+
+## Timeline and downloads
+
+Every successful capture adds a thumbnail. Open it to inspect the original. **Download** saves
+the latest image. **Download JPEG** in the preview saves that specific image.
+Downloads are ordinary files outside the cleanup policy.
+
+The timeline uses IndexedDB in the viewing browser. Use the same browser
+profile, hostname and port each time. The short name and .local name have
+separate histories. Sign-out hides the timeline but leaves local data in the
+profile. Use a trusted profile and let desktop users know images can be kept.
+If browser storage is full or unavailable, the viewer warns you and live
+downloads still work.
+
+Unpinned screenshots and message events expire after 24 hours. The viewer
+checks on opening, when the tab becomes visible and every minute while running.
+A closed browser cannot run cleanup. **Pin** retains an image beyond 24 hours.
+The Pinned filter shows only those images. Unpinning an expired image asks
+before deleting it. Delete removes the saved copy. Clearing browser site data
+removes all history, including pins. Browsers can also evict stored data.
+
+## Desktop messages
+
+In the header, choose a style, type up to 300 characters or pick a preset,
+then click **Send**. Sending a message never requests a screenshot.
+The active unlocked user receives it independently of capture permission.
+
+- Gentle requests a transient KDE notification. Its appearance depends on
+  desktop notification settings. There is no acknowledgment.
+- Important and Grandpa Shark open dismissible dialogs for up to 90 seconds.
+  Only the acknowledgment button counts as acknowledged. Closing or timing
+  out is a separate outcome. KDE controls placement over fullscreen apps.
+
+The installer adds missing PySide6, Qt SVG and Qt Wayland packages. Do not
+send secrets. The timeline records sent text and outcomes. The server keeps
+up to 32 receipt IDs, times and outcomes in memory per login. A lost session
+can leave a message unconfirmed. One dialog may be outstanding at a time.
+Messages are never queued for an offline desktop.
 
 ## Operations
 
@@ -135,5 +174,6 @@ screenshots, tests and Git history are excluded.
 The offline tests require OpenSSL 3 and use simulated identities, portals and images. The viewer
 test requires Node or macOS JavaScriptCore. For an optional loopback browser
 test with Chrome, Playwright and Uvicorn installed, run `python3 browser_smoke.py`.
+Run `python3 qt_smoke.py` with PySide6 installed for an offscreen dialog check.
 See M2-checklist.md for live acceptance. M1-review.md describes the earlier
 HTTPS baseline.

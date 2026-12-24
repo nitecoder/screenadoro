@@ -7,6 +7,9 @@ JPEG bytes go to stdout; status messages go to stderr.
 """
 import argparse
 import fcntl
+import html
+import json
+import re
 import os
 from pathlib import Path
 import subprocess
@@ -113,14 +116,15 @@ class Portal:
         self.request("SelectSources", "(oa{sv})", (self.session,), options)
         return self.request("Start", "(osa{sv})", (self.session, ""), {})
 
-    def notify(self):
+    def notify(self, title="Family screen supervision",
+               body="An authorized parent has requested a screenshot of this desktop.",
+               icon="camera-photo", transient=False):
         # Do not suppress the portal's own screen-sharing indicator.
         self.bus.call_sync("org.freedesktop.Notifications",
             "/org/freedesktop/Notifications", "org.freedesktop.Notifications",
             "Notify", v("(susssasa{sv}i)", ("Screenpeek", 0,
-            "camera-photo", "Family screen supervision",
-            "An authorized parent has requested a screenshot of this desktop.",
-            [], {"urgency": v("y", 1)}, 5000)), GLib.VariantType.new("(u)"),
+            icon, title, body, [], {"urgency": v("y", 1), "transient": v("b", transient)},
+            8000 if transient else 5000)), GLib.VariantType.new("(u)"),
             Gio.DBusCallFlags.NONE, 5000, None)
 
     def frame(self, node):
@@ -166,13 +170,111 @@ def save_token(path, token):
         f.write(token)
     os.replace(tmp, path)
 
+
+def show_message():
+    """Read plain text only after switching to the active desktop account."""
+    data = json.loads(sys.stdin.buffer.read(2049))
+    mode, text = data["mode"], data["text"]
+    if mode not in ("gentle", "important", "shark") or not isinstance(text, str):
+        raise RuntimeError("INVALID_MESSAGE")
+    if not text.strip() or len(text) > 300 or not text.isprintable():
+        raise RuntimeError("INVALID_MESSAGE")
+    session = active()
+    if mode == "gentle":
+        # Notification servers may interpret markup and keep notification history.
+        Portal().notify("Message from home", html.escape(text), "mail-message-new", True)
+        print("sent", flush=True)
+        return
+
+    # Only use the Wayland socket name from this user's session manager.
+    env = subprocess.check_output(
+        ["/usr/bin/systemctl", "--user", "show-environment"], text=True, timeout=4)
+    display = next((line.split("=", 1)[1] for line in env.splitlines()
+                    if line.startswith("WAYLAND_DISPLAY=")), "")
+    if not re.fullmatch(r"wayland-[0-9]+", display):
+        raise RuntimeError("NO_ELIGIBLE_SESSION")
+    os.environ.update(WAYLAND_DISPLAY=display, QT_QPA_PLATFORM="wayland")
+    popup(session, mode, text)
+
+
+def popup(session, mode, text):
+    from PySide6.QtCore import Qt, QTimer
+    from PySide6.QtWidgets import QApplication, QDialog, QLabel, QPushButton, QVBoxLayout
+
+    app = QApplication.instance() or QApplication(["Screenpeek"])
+    dialog = QDialog()
+    app.setApplicationName("Screenpeek")
+    dialog.setWindowTitle("Screenpeek · Message from home")
+    dialog.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint)
+    layout = QVBoxLayout(dialog)
+    layout.setContentsMargins(30, 24, 30, 24)
+    layout.setSpacing(18)
+    shark = mode == "shark"
+    if shark:
+        from PySide6.QtSvgWidgets import QSvgWidget
+        # A bespectacled shark with a white moustache.
+        portrait = QSvgWidget()
+        portrait.load(bytearray(b"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200">
+          <rect width="400" height="200" rx="26" fill="#a5e8ef"/>
+          <path fill="#22557c" d="M145 74 Q183 4 249 6 L226 67 M92 104 L16 166 Q70 172 126 153 M308 104 L384 166 Q330 172 274 153"/>
+          <ellipse cx="200" cy="118" rx="127" ry="78" fill="#427faa"/>
+          <ellipse cx="200" cy="150" rx="96" ry="49" fill="#f5fcfa"/>
+          <path d="M146 142 Q200 228 254 142Z" fill="#7d2945"/>
+          <path d="M165 144 l10 16 10 -16 M215 144 l10 16 10 -16" fill="white"/>
+          <path fill="#fff" stroke="#cbd9df" stroke-width="2" d="M200 126 Q174 100 150 129 Q135 143 121 126 Q135 168 200 140 Q265 168 279 126 Q265 143 250 129 Q226 100 200 126Z"/>
+          <g fill="white" stroke="#142e49" stroke-width="6">
+            <circle cx="150" cy="90" r="29"/><circle cx="250" cy="90" r="29"/>
+            <path d="M179 90 Q200 76 221 90" fill="none"/>
+          </g>
+          <g fill="#142e49"><circle cx="155" cy="90" r="10"/><circle cx="245" cy="90" r="10"/></g>
+        </svg>"""))
+        portrait.setFixedSize(400, 200)
+        layout.addWidget(portrait, alignment=Qt.AlignmentFlag.AlignCenter)
+
+    title = QLabel("Grandpa Shark says" if shark else "Message from home")
+    title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    layout.addWidget(title)
+    message = QLabel()
+    message.setTextFormat(Qt.TextFormat.PlainText)
+    message.setText(text)
+    message.setWordWrap(True)
+    message.setFixedWidth(520 if shark else 390)
+    message.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    message.setStyleSheet("font-weight: bold; font-size: " + ("26px" if shark else "20px"))
+    layout.addWidget(message)
+    button = QPushButton("OK, Grandpa!" if shark else "Got it")
+    button.setMinimumHeight(44)
+    button.clicked.connect(dialog.accept)
+    layout.addWidget(button)
+
+    def check_session():
+        try:
+            if active() == session:
+                return
+        except (RuntimeError, OSError, subprocess.SubprocessError):
+            pass
+        dialog.reject()
+
+    timer = QTimer(dialog)
+    timer.timeout.connect(check_session)
+    timer.start(2000)
+    QTimer.singleShot(90000, dialog.reject)
+    if active() != session:
+        raise RuntimeError("SESSION_CHANGED")
+    QTimer.singleShot(0, lambda: print("sent", flush=True))
+    result = dialog.exec()
+    print("ack" if result == QDialog.DialogCode.Accepted else "closed", flush=True)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("action", choices=["enroll", "capture", "forget"])
+    ap.add_argument("action", choices=["enroll", "capture", "forget", "message"])
     args = ap.parse_args()
     if os.getuid() == 0:
         raise RuntimeError("Run as the consenting desktop user, not root.")
     os.umask(0o077)
+    if args.action == "message":
+        return show_message()
     STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
     tokenfile = STATE / "restore-token"
     with (STATE / "lock").open("a") as lock:

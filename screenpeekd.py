@@ -12,7 +12,7 @@ import selectors
 import subprocess
 import time
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from http.cookies import CookieError, SimpleCookie
 from pathlib import Path
 
@@ -106,6 +106,47 @@ def capture_image():
     return 200, data
 
 
+async def deliver_message(mode, text, receipts, identifier, started):
+    """Return on desktop acceptance, then record only an explicit button click as an ack."""
+    proc = None
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *CAPTURE,
+            "message",
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            limit=256,
+        )
+        proc.stdin.write(json.dumps({"mode": mode, "text": text}, ensure_ascii=False).encode())
+        await proc.stdin.drain()
+        proc.stdin.close()
+        line = await asyncio.wait_for(proc.stdout.readline(), 15)
+        if line.strip() != b"sent":
+            started.set_result(
+                (409, b"Message unavailable. Check the unlocked desktop and helper.")
+            )
+            return
+        started.set_result((200, b""))
+        if mode != "gentle":
+            line = await asyncio.wait_for(proc.stdout.readline(), 100)
+            state = {b"ack": "ack", b"closed": "closed"}.get(line.strip(), "unknown")
+            receipts.append({"id": identifier, "state": state, "at": int(time.time() * 1000)})
+    except (OSError, TimeoutError, ValueError):
+        if started.done():
+            receipts.append({"id": identifier, "state": "unknown", "at": int(time.time() * 1000)})
+    finally:
+        if not started.done():
+            started.set_result((503, b"Could not confirm delivery."))
+        if proc and proc.returncode is None:
+            try:
+                await asyncio.wait_for(proc.wait(), 2)
+            except TimeoutError:
+                proc.kill()
+                await proc.wait()
+
+
+TIMELINE_JS = Path(__file__).with_name("timeline.js").read_bytes()
 COOKIE = "__Host-screenpeek"
 COOKIE_FLAGS = "Path=/; Secure; HttpOnly; SameSite=Strict"
 IDLE_SECONDS = 20 * 60
@@ -117,6 +158,7 @@ MAX_SESSIONS = 8
 class Session:
     created: float
     last_seen: float
+    receipts: deque = field(default_factory=lambda: deque(maxlen=32))
     last_capture: float = float("-inf")
 
 
@@ -128,6 +170,8 @@ class App:
         self.capture_lock = asyncio.Lock()
         self.auth_lock = asyncio.Lock()
         self.sessions = {}
+        self.message_task = None
+        self.last_message = float("-inf")
 
     async def reply(self, send, code, body, content_type=b"text/plain; charset=utf-8", extra=()):
         headers = [
@@ -193,7 +237,7 @@ class App:
             return False
         return all(v in (b"same-origin", b"none") for k, v in headers if k == b"sec-fetch-site")
 
-    async def login(self, h, receive, send):
+    async def read_json(self, h, receive, send):
         if [v for k, v in h if k == b"content-type"] != [b"application/json"]:
             return await self.reply(send, 400, b"JSON required")
         raw = bytearray()
@@ -213,9 +257,55 @@ class App:
             if not packet.get("more_body"):
                 break
         try:
-            password = json.loads(raw)["password"]
-        except (ValueError, KeyError, TypeError):
+            data = json.loads(raw)
+            if not isinstance(data, dict):
+                raise ValueError
+            return data
+        except (ValueError, RecursionError):
             return await self.reply(send, 400, b"Invalid request")
+
+    async def message(self, key, headers, receive, send):
+        data = await self.read_json(headers, receive, send)
+        if data is None:
+            return
+        mode, text = data.get("mode"), data.get("text")
+        if (
+            mode not in ("gentle", "important", "shark")
+            or not isinstance(text, str)
+            or not text.strip()
+            or not text.isprintable()
+            or len(text) > 300
+        ):
+            return await self.reply(send, 400, b"Use 1 to 300 characters of plain text.")
+        if self.session(headers) != key:
+            return await self.reply(send, 401, b"Session ended")
+        if self.message_task and not self.message_task.done():
+            return await self.reply(send, 409, b"A message is still open on the desktop.")
+        if time.monotonic() - self.last_message < 5:
+            return await self.reply(send, 429, b"Wait five seconds between messages.")
+
+        self.last_message = time.monotonic()
+        # Retain only short-lived receipts in this login session. Text stays out of logs.
+        receipts = self.sessions[key].receipts
+        identifier = secrets.token_urlsafe(16)
+        started = asyncio.get_running_loop().create_future()
+        self.message_task = asyncio.create_task(
+            deliver_message(mode, text.strip(), receipts, identifier, started)
+        )
+        status, detail = await asyncio.shield(started)
+        if self.session(headers) != key:
+            return await self.reply(send, 401, b"Session ended")
+        if status != 200:
+            return await self.reply(send, status, detail)
+        return await self.reply(send, 200, identifier.encode())
+
+    async def login(self, h, receive, send):
+        data = await self.read_json(h, receive, send)
+        if data is None:
+            return
+        if "password" not in data:
+            return await self.reply(send, 400, b"Invalid request")
+        password = data["password"]
         async with self.auth_lock:
             now = time.monotonic()
             for q in (self.requests, self.failures):
@@ -258,12 +348,13 @@ class App:
             assets = {
                 "/style.css": (STYLE, b"text/css; charset=utf-8"),
                 "/login.js": (LOGIN_JS, b"application/javascript; charset=utf-8"),
+                "/timeline.js": (TIMELINE_JS, b"application/javascript; charset=utf-8"),
                 "/viewer.js": (VIEWER_JS, b"application/javascript; charset=utf-8"),
             }
             if path in assets:
                 body, ctype = assets[path]
                 return await self.reply(send, 200, body, ctype)
-        if path not in ("/v1/login", "/v1/screenshot", "/v1/logout"):
+        if path not in ("/v1/login", "/v1/screenshot", "/v1/logout", "/v1/message", "/v1/receipts"):
             return await self.reply(send, 404, b"Not found")
         if method != "POST":
             return await self.reply(send, 405, b"POST required")
@@ -271,9 +362,11 @@ class App:
             return await self.reply(send, 403, b"Same-origin request required")
         if path == "/v1/login":
             return await self.login(h, receive, send)
-        if any(k == b"transfer-encoding" or (k == b"content-length" and v != b"0") for k, v in h):
+        if path != "/v1/message" and any(
+            k == b"transfer-encoding" or (k == b"content-length" and v != b"0") for k, v in h
+        ):
             return await self.reply(send, 400, b"Request body not supported")
-        key = self.session(h, touch=True)
+        key = self.session(h, touch=path != "/v1/receipts")
         if path == "/v1/logout":
             if key is not None:
                 self.sessions.pop(key, None)
@@ -282,6 +375,11 @@ class App:
             return await self.reply(
                 send, 401, b"Session expired; sign in again", extra=(self.expired_cookie(),)
             )
+        if path == "/v1/message":
+            return await self.message(key, h, receive, send)
+        if path == "/v1/receipts":
+            body = json.dumps(list(self.sessions[key].receipts)).encode()
+            return await self.reply(send, 200, body, b"application/json")
         return await self.screenshot(key, h, send)
 
     async def screenshot(self, key, headers, send):
