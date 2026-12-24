@@ -25,7 +25,7 @@ class Sessions(unittest.IsolatedAsyncioTestCase):
 
     async def test_absolute_expiry_even_with_recent_activity(self):
         session = next(iter(self.app.sessions.values()))
-        session[0] = time.monotonic() - daemon.SESSION_SECONDS - 1
+        session.created = time.monotonic() - daemon.SESSION_SECONDS - 1
         with patch.object(daemon, "capture_image") as capture:
             status, headers, _ = await self.post()
             self.assertEqual(status, 401)
@@ -45,7 +45,7 @@ class Sessions(unittest.IsolatedAsyncioTestCase):
         with patch.object(daemon, "capture_image", side_effect=[(409, b"Locked"), (200, jpg)]):
             self.assertEqual((await self.post())[0], 409)
             self.assertFalse(self.app.capture_lock.locked())
-            next(iter(self.app.sessions.values()))[2] -= 6
+            next(iter(self.app.sessions.values())).last_capture -= 6
             status, _, body = await self.post()
             self.assertEqual((status, body), (200, jpg))
 

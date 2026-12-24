@@ -1,28 +1,39 @@
 """Exercise isolated pieces of the installer without root or system changes."""
-from pathlib import Path
+
 import json
-import socket
-import threading
-from unittest.mock import patch
+import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import settings
 
 SCRIPT = Path(__file__).with_name("install.sh").read_text()
 
 
 class Installer(unittest.TestCase):
     def test_rollback_restores_previous_files_and_service(self):
-        rollback = SCRIPT[SCRIPT.index("rollback() {"):SCRIPT.index('\nif [[ -n $net', SCRIPT.index("rollback() {"))]
+        rollback = SCRIPT[
+            SCRIPT.index("rollback() {") : SCRIPT.index(
+                "\ndeploy() {", SCRIPT.index("rollback() {")
+            )
+        ]
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             # Substitute only temporary paths and simulate all privileged commands.
             rollback = rollback.replace("/etc/", "$root/etc/").replace("/opt/", "$root/opt/")
             rollback = rollback.replace("cp -a --remove-destination", "cp -p")
-            result = subprocess.run(["bash", "-c", '''
+            result = subprocess.run(
+                [
+                    "bash",
+                    "-c",
+                    """
 set -eu
 root=$1
+config_dir=$root/etc/screenpeek
+app_dir=$root/opt/screenpeekd
 cd "$root"
 stage=$root/stage
 backup=$root/backup
@@ -35,50 +46,89 @@ echo original > "$backup$root/old"
 echo changed > old
 echo added > new
 systemctl() { echo "$*" >> calls; }
-''' + rollback + '''
+"""
+                    + rollback
+                    + """
 trap rollback EXIT
 exit 17
-''', "test", tmp], capture_output=True, text=True)
+""",
+                    "test",
+                    tmp,
+                ],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
             self.assertEqual(result.returncode, 17, result.stderr)
             self.assertEqual((root / "old").read_text(), "original\n")
             self.assertFalse((root / "new").exists())
             self.assertFalse((root / "stage").exists())
-            self.assertEqual((root / "calls").read_text().splitlines(),
-                             ["stop screenpeekd.service", "daemon-reload",
-                              "enable screenpeekd.service", "start screenpeekd.service"])
+            self.assertEqual(
+                (root / "calls").read_text().splitlines(),
+                [
+                    "stop screenpeekd.service",
+                    "daemon-reload",
+                    "enable screenpeekd.service",
+                    "reset-failed screenpeekd.service",
+                    "start screenpeekd.service",
+                ],
+            )
 
-    def test_config_preflight(self):
-        check = SCRIPT.split("<<'PYCONFIG'\n")[1].split("\nPYCONFIG")[0]
+    def test_upgrade_preserves_address_and_verifier(self):
         with tempfile.TemporaryDirectory() as tmp:
-            config = Path(tmp) / "control.json"
-            for size, expected in ((32, True), (0, False)):
-                config.write_text(json.dumps({"password": {"salt": "00"*16, "hash": "00"*size}}))
-                result = subprocess.run([sys.executable, "-I", "-c", check, tmp], capture_output=True)
-                self.assertEqual(result.returncode == 0, expected)
+            source, staged = Path(tmp) / "old", Path(tmp) / "new"
+            config = {
+                "password": {"salt": "00" * 16, "hash": "00" * 32},
+                "bind": "127.0.0.1",
+                "port": 18443,
+            }
+            source.write_text(json.dumps(dict(config, capture_user="former", transport="http")))
+            with patch("builtins.print"):
+                settings.prepare(source, staged)
+            self.assertEqual(settings.load_config(staged), config)
+            config["password"]["hash"] = ""
+            staged.write_text(json.dumps(config))
+            with self.assertRaises(SystemExit):
+                settings.load_config(staged)
 
-    def test_readiness(self):
-        check = SCRIPT.split("<<'PYREADY'\n")[1].split("\nPYREADY")[0]
-        class LocalSocket(socket.socket):
-            def setsockopt(self, level, option, *args):
-                if (level, option) != (socket.IPPROTO_TCP, socket.TCP_NODELAY):
-                    super().setsockopt(level, option, *args)
+    @unittest.skipUnless(shutil.which("openssl"), "requires OpenSSL")
+    def test_certificate_reuse_and_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
 
-        local, server = socket.socketpair()
-        client = LocalSocket(fileno=local.detach())
-        server.settimeout(3)
+            def prepare(name, source="empty", address="127.0.0.1", success=True):
+                stage = root / name
+                stage.mkdir()
+                result = subprocess.run(
+                    [
+                        "bash",
+                        "-c",
+                        """
+                    source "$1"
+                    umask 077
+                    stage=$2 config_dir=$3 host=cachy bind=$4
+                    prepare_tls
+                """,
+                        "test",
+                        str(Path(__file__).with_name("install.sh")),
+                        str(stage),
+                        str(root / source),
+                        address,
+                    ],
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(result.returncode == 0, success, result.stderr)
+                return stage
 
-        def serve():
-            with server as stream:
-                stream.recv(4096)
-                stream.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 17\r\n\r\n<form id="login">')
-
-        thread = threading.Thread(target=serve)
-        thread.start()
-        try:
-            with patch.object(sys, "argv", ["probe", "127.0.0.1", "18443"]), \
-                    patch.object(socket, "create_connection", return_value=client), \
-                    patch("time.sleep"):
-                exec(check, {})
-        finally:
-            client.close()
-            thread.join(4)
+            first = prepare("first")
+            second = prepare("second", "first")
+            for item in ("server.key", "server.crt"):
+                self.assertEqual((first / item).read_bytes(), (second / item).read_bytes())
+            prepare("changed-ip", "first", "127.0.0.2", False)
+            another = prepare("another")
+            shutil.copy(another / "server.key", first / "server.key")
+            prepare("mismatch", "first", success=False)
+            (first / "server.key").unlink()
+            prepare("missing", "first", success=False)

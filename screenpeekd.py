@@ -1,52 +1,28 @@
-#!/usr/bin/env python3
 """LAN-only authenticated Screenpeek service; retains desktop portal consent."""
+
 import argparse
 import asyncio
-from collections import deque
-import getpass
 import hashlib
 import hmac
-import ipaddress
 import json
 import logging
-from http.cookies import SimpleCookie, CookieError
 import os
-from pathlib import Path
 import secrets
 import selectors
 import subprocess
 import time
-from web_ui import LOGIN, VIEWER, STYLE, LOGIN_JS, VIEWER_JS
+from collections import deque
+from dataclasses import dataclass
+from http.cookies import CookieError, SimpleCookie
+from pathlib import Path
 
-CONFIG = Path("/etc/screenpeek/control.json")
+from settings import CONFIG, digest, load_config
+from web_ui import LOGIN, LOGIN_JS, STYLE, VIEWER, VIEWER_JS
+
 CAPTURE = ["/usr/bin/sudo", "-n", "-H", "/usr/local/bin/screenpeek-capture"]
 MAX_JPEG = 20 * 1024 * 1024
 LOG = logging.getLogger("screenpeek")
 
-def digest(password, salt):
-    return hashlib.scrypt(password, salt=salt, n=2**17, r=8, p=1,
-                          maxmem=256 * 1024 * 1024, dklen=32)
-
-def make_password():
-    first = getpass.getpass("Screenpeek password (minimum 16 characters): ")
-    second = getpass.getpass("Confirm: ")
-    if first != second or len(first) < 16 or len(first.encode()) > 256:
-        raise SystemExit("Passwords must match, be at least 16 characters and at most 256 UTF-8 bytes.")
-    salt = secrets.token_bytes(16)
-    return {"salt": salt.hex(), "hash": digest(first.encode(), salt).hex()}
-
-def init_config(path, bind, port):
-    ip = ipaddress.ip_address(bind)
-    if ip.is_unspecified or ip.is_multicast:
-        raise SystemExit("Use an explicit LAN address or loopback, not a wildcard.")
-    if not 1 <= port <= 65535:
-        raise SystemExit("Invalid port.")
-    data = {"transport": "http", "bind": bind, "port": port, "password": make_password()}
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-    with os.fdopen(fd, "w") as f:
-        json.dump(data, f, indent=2)
-        f.write("\n")
-    print(f"Created {path}. Set group ownership and read permissions before starting service.")
 
 def check_password(password, record):
     if not isinstance(password, str):
@@ -55,10 +31,12 @@ def check_password(password, record):
         raw = password.encode("utf-8")
         if not 1 <= len(raw) <= 256:
             return False
-        return hmac.compare_digest(digest(raw, bytes.fromhex(record["salt"])),
-                                   bytes.fromhex(record["hash"]))
+        return hmac.compare_digest(
+            digest(raw, bytes.fromhex(record["salt"])), bytes.fromhex(record["hash"])
+        )
     except (ValueError, UnicodeError):
         return False
+
 
 CAPTURE_TIMEOUT = 125
 MAX_STDERR = 64 * 1024
@@ -68,8 +46,12 @@ def run_capture():
     """Drain both pipes concurrently under a shared deadline and size limits."""
     deadline = time.monotonic() + CAPTURE_TIMEOUT
     image, errors = bytearray(), bytearray()
-    with subprocess.Popen(CAPTURE, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                          stderr=subprocess.PIPE) as proc, selectors.DefaultSelector() as pipes:
+    with (
+        subprocess.Popen(
+            CAPTURE, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+        ) as proc,
+        selectors.DefaultSelector() as pipes,
+    ):
         try:
             pipes.register(proc.stdout, selectors.EVENT_READ, (image, MAX_JPEG))
             pipes.register(proc.stderr, selectors.EVENT_READ, (errors, MAX_STDERR))
@@ -111,7 +93,9 @@ def capture_image():
         return 504, b"Capture timed out"
     if result.returncode:
         err = result.stderr.lower()
-        if any(x in err for x in [b"locked", b"no_session", b"no_eligible_session", b"session_changed"]):
+        if any(
+            x in err for x in [b"locked", b"no_session", b"no_eligible_session", b"session_changed"]
+        ):
             return 409, b"No active unlocked desktop"
         if any(x in err for x in [b"not_enrolled", b"authorization", b"capture_denied"]):
             return 403, b"Screen capture authorization required"
@@ -121,10 +105,20 @@ def capture_image():
         return 502, b"Invalid screenshot"
     return 200, data
 
-COOKIE = "screenpeek_session"
+
+COOKIE = "__Host-screenpeek"
+COOKIE_FLAGS = "Path=/; Secure; HttpOnly; SameSite=Strict"
 IDLE_SECONDS = 20 * 60
 SESSION_SECONDS = 2 * 60 * 60
 MAX_SESSIONS = 8
+
+
+@dataclass
+class Session:
+    created: float
+    last_seen: float
+    last_capture: float = float("-inf")
+
 
 class App:
     def __init__(self, record):
@@ -136,22 +130,26 @@ class App:
         self.sessions = {}
 
     async def reply(self, send, code, body, content_type=b"text/plain; charset=utf-8", extra=()):
-        headers = [(b"content-type", content_type),
-            (b"cache-control", b"no-store"), (b"x-content-type-options", b"nosniff"),
+        headers = [
+            (b"content-type", content_type),
+            (b"cache-control", b"no-store"),
+            (b"x-content-type-options", b"nosniff"),
             (b"content-length", str(len(body)).encode()),
             (b"referrer-policy", b"no-referrer"),
             (b"x-frame-options", b"DENY"),
-            (b"content-security-policy", b"default-src 'none'; script-src 'self'; style-src 'self'; img-src blob:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")]
+            (
+                b"content-security-policy",
+                b"default-src 'none'; script-src 'self'; style-src 'self'; img-src blob:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+            ),
+        ]
         headers.extend(extra)
-        if code == 429:
-            headers.append((b"retry-after", b"60"))
         await send({"type": "http.response.start", "status": code, "headers": headers})
         await send({"type": "http.response.body", "body": body})
 
     def prune(self):
         now = time.monotonic()
         for key, s in list(self.sessions.items()):
-            if now - s[0] >= SESSION_SECONDS or now - s[1] >= IDLE_SECONDS:
+            if now - s.created >= SESSION_SECONDS or now - s.last_seen >= IDLE_SECONDS:
                 del self.sessions[key]
 
     def session(self, headers, touch=False):
@@ -159,49 +157,61 @@ class App:
         try:
             cookies = SimpleCookie()
             for k, v in headers:
-                if k == b"cookie": cookies.load(v.decode("ascii"))
+                if k == b"cookie":
+                    cookies.load(v.decode("ascii"))
             token = cookies[COOKIE].value
-            if len(token) != 43: return None
+            if len(token) != 43:
+                return None
             key = hashlib.sha256(token.encode("ascii")).digest()
         except (KeyError, UnicodeError, CookieError):
             return None
         session = self.sessions.get(key)
-        if session is None: return None
-        if touch: session[1] = time.monotonic()
+        if session is None:
+            return None
+        if touch:
+            session.last_seen = time.monotonic()
         return key
 
     @staticmethod
     def new_cookie(token):
-        return (b"set-cookie", f"{COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict".encode())
+        return (b"set-cookie", f"{COOKIE}={token}; {COOKIE_FLAGS}".encode())
 
     @staticmethod
     def expired_cookie():
-        return (b"set-cookie", f"{COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0".encode())
+        return (b"set-cookie", f"{COOKIE}=; {COOKIE_FLAGS}; Max-Age=0".encode())
 
     @staticmethod
     def same_origin(headers):
         # A non-simple header plus no CORS permission blocks cross-origin browser POSTs.
-        if [v for k,v in headers if k == b"x-screenpeek-request"] != [b"1"]: return False
-        origins = [v for k,v in headers if k == b"origin"]
-        hosts = [v for k,v in headers if k == b"host"]
-        if origins and (len(origins) != 1 or len(hosts) != 1 or origins[0] != b"http://" + hosts[0]):
+        if [v for k, v in headers if k == b"x-screenpeek-request"] != [b"1"]:
             return False
-        if any(v not in (b"same-origin", b"none") for k,v in headers if k == b"sec-fetch-site"):
+        origins = [v for k, v in headers if k == b"origin"]
+        hosts = [v for k, v in headers if k == b"host"]
+        if origins and (
+            len(origins) != 1 or len(hosts) != 1 or origins[0] != b"https://" + hosts[0]
+        ):
             return False
-        return True
+        return all(v in (b"same-origin", b"none") for k, v in headers if k == b"sec-fetch-site")
 
     async def login(self, h, receive, send):
-        if [v for k,v in h if k == b"content-type"] != [b"application/json"]:
+        if [v for k, v in h if k == b"content-type"] != [b"application/json"]:
             return await self.reply(send, 400, b"JSON required")
         raw = bytearray()
         deadline = time.monotonic() + 8
         while True:
-            try: packet = await asyncio.wait_for(receive(), timeout=max(0, min(5, deadline-time.monotonic())))
-            except asyncio.TimeoutError: return await self.reply(send, 408, b"Request timed out")
-            if packet["type"] != "http.request": return
+            try:
+                packet = await asyncio.wait_for(
+                    receive(), timeout=max(0, min(5, deadline - time.monotonic()))
+                )
+            except TimeoutError:
+                return await self.reply(send, 408, b"Request timed out")
+            if packet["type"] != "http.request":
+                return
             raw.extend(packet.get("body", b""))
-            if len(raw) > 2048: return await self.reply(send, 413, b"Request too large")
-            if not packet.get("more_body"): break
+            if len(raw) > 2048:
+                return await self.reply(send, 413, b"Request too large")
+            if not packet.get("more_body"):
+                break
         try:
             password = json.loads(raw)["password"]
         except (ValueError, KeyError, TypeError):
@@ -209,27 +219,35 @@ class App:
         async with self.auth_lock:
             now = time.monotonic()
             for q in (self.requests, self.failures):
-                while q and q[0] < now - 60: q.popleft()
+                while q and q[0] < now - 60:
+                    q.popleft()
             if len(self.requests) >= 30 or len(self.failures) >= 5:
-                return await self.reply(send, 429, b"Too many attempts; retry in a minute")
+                return await self.reply(
+                    send,
+                    429,
+                    b"Too many attempts; retry in a minute",
+                    extra=((b"retry-after", b"60"),),
+                )
             self.requests.append(now)
             valid = await asyncio.to_thread(check_password, password, self.record)
             if not valid:
                 self.failures.append(time.monotonic())
                 return await self.reply(send, 401, b"Incorrect password")
-            self.prune()
             old = self.session(h)
-            if old is not None: self.sessions.pop(old, None)
-            while len(self.sessions) >= MAX_SESSIONS: self.sessions.pop(next(iter(self.sessions)))
+            if old is not None:
+                self.sessions.pop(old, None)
+            while len(self.sessions) >= MAX_SESSIONS:
+                self.sessions.pop(next(iter(self.sessions)))
             token = secrets.token_urlsafe(32)
             now = time.monotonic()
-            self.sessions[hashlib.sha256(token.encode()).digest()] = [now, now, 0.0]
+            self.sessions[hashlib.sha256(token.encode()).digest()] = Session(now, now)
         return await self.reply(send, 200, b"Signed in", extra=(self.new_cookie(token),))
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] != "http": return
-        if scope.get("scheme") != "http":
-            return await self.reply(send, 400, b"HTTP required")
+        if scope["type"] != "http":
+            return
+        if scope.get("scheme") != "https":
+            return await self.reply(send, 400, b"HTTPS required")
         path, method, h = scope["path"], scope["method"], scope["headers"]
         if scope.get("query_string"):
             return await self.reply(send, 404, b"Not found")
@@ -237,60 +255,79 @@ class App:
             if path in ("/", "/view"):
                 body = VIEWER if self.session(h, touch=True) else LOGIN
                 return await self.reply(send, 200, body, b"text/html; charset=utf-8")
-            assets = {"/style.css": (STYLE, b"text/css; charset=utf-8"),
-                      "/login.js": (LOGIN_JS, b"application/javascript; charset=utf-8"),
-                      "/viewer.js": (VIEWER_JS, b"application/javascript; charset=utf-8")}
+            assets = {
+                "/style.css": (STYLE, b"text/css; charset=utf-8"),
+                "/login.js": (LOGIN_JS, b"application/javascript; charset=utf-8"),
+                "/viewer.js": (VIEWER_JS, b"application/javascript; charset=utf-8"),
+            }
             if path in assets:
                 body, ctype = assets[path]
                 return await self.reply(send, 200, body, ctype)
         if path not in ("/v1/login", "/v1/screenshot", "/v1/logout"):
             return await self.reply(send, 404, b"Not found")
-        if method != "POST": return await self.reply(send, 405, b"POST required")
-        if not self.same_origin(h): return await self.reply(send, 403, b"Same-origin request required")
-        if path == "/v1/login": return await self.login(h, receive, send)
-        if any(k == b"transfer-encoding" or (k == b"content-length" and v != b"0") for k,v in h):
+        if method != "POST":
+            return await self.reply(send, 405, b"POST required")
+        if not self.same_origin(h):
+            return await self.reply(send, 403, b"Same-origin request required")
+        if path == "/v1/login":
+            return await self.login(h, receive, send)
+        if any(k == b"transfer-encoding" or (k == b"content-length" and v != b"0") for k, v in h):
             return await self.reply(send, 400, b"Request body not supported")
         key = self.session(h, touch=True)
         if path == "/v1/logout":
-            if key is not None: self.sessions.pop(key, None)
+            if key is not None:
+                self.sessions.pop(key, None)
             return await self.reply(send, 200, b"Signed out", extra=(self.expired_cookie(),))
         if key is None:
-            return await self.reply(send, 401, b"Session expired; sign in again", extra=(self.expired_cookie(),))
+            return await self.reply(
+                send, 401, b"Session expired; sign in again", extra=(self.expired_cookie(),)
+            )
+        return await self.screenshot(key, h, send)
+
+    async def screenshot(self, key, headers, send):
         if self.capture_lock.locked():
             return await self.reply(send, 409, b"Another screenshot is in progress")
-        if time.monotonic() - self.sessions[key][2] < 5:
-            return await self.reply(send, 429, b"Wait five seconds between screenshots")
-        self.sessions[key][2] = time.monotonic()
+        if time.monotonic() - self.sessions[key].last_capture < 5:
+            return await self.reply(
+                send, 429, b"Wait five seconds between screenshots", extra=((b"retry-after", b"5"),)
+            )
+        self.sessions[key].last_capture = time.monotonic()
         async with self.capture_lock:
             status, data = await asyncio.to_thread(capture_image)
         # Do not transmit a screenshot if the session ended while capture was running.
-        if self.session(h) != key: return await self.reply(send, 401, b"Session ended")
+        if self.session(headers) != key:
+            return await self.reply(send, 401, b"Session ended")
         LOG.info("Capture request result: %s", status)
-        return await self.reply(send, status, data, b"image/jpeg" if status == 200 else b"text/plain; charset=utf-8")
+        return await self.reply(
+            send, status, data, b"image/jpeg" if status == 200 else b"text/plain; charset=utf-8"
+        )
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=CONFIG)
-    parser.add_argument("--init", action="store_true", help="Create new config; refuses overwrite")
-    parser.add_argument("--bind", default="127.0.0.1")
-    parser.add_argument("--port", type=int, default=18443)
     args = parser.parse_args()
-    if args.init:
-        init_config(args.config, args.bind, args.port)
-        return
     if os.geteuid() == 0:
         raise SystemExit("Run daemon as the dedicated non-root service account.")
-    cfg = json.loads(args.config.read_text())
-    if cfg.get("transport") != "http":
-        raise SystemExit("Run the installer to set a dedicated password for plain HTTP.")
-    address = ipaddress.ip_address(cfg["bind"])
-    if address.is_unspecified or address.is_multicast:
-        raise SystemExit("Wildcard or multicast bind not allowed.")
+    cfg = load_config(args.config)
     logging.basicConfig(level=logging.INFO)
     import uvicorn
-    uvicorn.run(App(cfg["password"]), host=cfg["bind"], port=int(cfg["port"]),
-        proxy_headers=False, access_log=False, server_header=False,
-        limit_concurrency=8, timeout_keep_alive=3, lifespan="off", ws="none")
+
+    uvicorn.run(
+        App(cfg["password"]),
+        host=cfg["bind"],
+        port=cfg["port"],
+        ssl_certfile=str(args.config.with_name("server.crt")),
+        ssl_keyfile=str(args.config.with_name("server.key")),
+        proxy_headers=False,
+        access_log=False,
+        server_header=False,
+        limit_concurrency=8,
+        timeout_keep_alive=3,
+        lifespan="off",
+        ws="none",
+    )
+
 
 if __name__ == "__main__":
     main()
