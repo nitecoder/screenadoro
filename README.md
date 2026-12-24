@@ -9,7 +9,18 @@ the firewall to trusted devices and keep the port off the public internet.
 
 ## Install on CachyOS
 
-Review the source and run in an interactive terminal on the laptop.
+Copy the single `screenpeek-<revision>.tar.gz` file to the laptop. In an
+interactive terminal, extract it into a fresh directory and review the
+installer before running it. Replace the example filename below with yours.
+
+    archive=screenpeek-0123456789ab.tar.gz
+    tar -xzf "$archive"
+    cd "${archive%.tar.gz}"
+
+If you already have a source checkout, run the same installer from its root.
+
+The installer uses pacman to download dependencies, so the laptop needs
+network access. No Git or Make installation is needed on the laptop.
 
     sudo bash install.sh
 
@@ -91,6 +102,14 @@ disable and stop it first, then remove the unit and sudo rule.
 
 Review /opt/screenpeekd, /etc/screenpeek, the helper, backups, service
 account and UFW rule separately before removing any remaining files.
+
+## Build a transfer archive
+
+From the Git checkout on the development machine, run `make dist`. This
+creates `dist/screenpeek-<revision>.tar.gz` from the current commit. Commit
+any changes to the packaged files first. The archive contains this README,
+the installer and the service files. Local settings, passwords, certificates,
+screenshots, tests and Git history are excluded.
 
 ## Development checks
 

@@ -28,3 +28,6 @@ __pycache__/
 .coverage*
 htmlcov/
 test-results/
+
+# Local installation archives
+/dist/
