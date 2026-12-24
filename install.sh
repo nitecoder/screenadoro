@@ -20,13 +20,32 @@ confirm() {
     [[ $answer == [yY] ]] || die 'Cancelled.'
 }
 
+# Keep successful checks silent, but retain diagnostics on failure.
+quiet_check() {
+    local output
+    if ! output=$("$@" 2>&1); then
+        printf '%s\n' "$output" >&2
+        return 1
+    fi
+}
+
+check_sudoers() {
+    quiet_check visudo -c || die 'The system sudoers check failed. Correct the reported file and retry.'
+}
+
+welcome() {
+    echo '=== Screenpeek installer ==='
+    echo 'This will install or update the Screenpeek HTTPS service on this laptop.'
+    confirm 'Continue?'
+}
+
 preflight() {
     local file dir existing=false
-    [[ $EUID == 0 && -t 0 ]] || die 'Run sudo bash install.sh in a terminal.'
     # shellcheck source=/dev/null
     source /etc/os-release
     [[ ${ID:-} == cachyos ]] || die 'This installer supports CachyOS only.'
     pacman -Q plasma-workspace xdg-desktop-portal-kde >/dev/null || die 'KDE Plasma and its portal are required.'
+    if command -v visudo >/dev/null; then check_sudoers; fi
     exec 9>/run/screenpeek-install.lock
     flock -n 9 || die 'Another installation is running.'
 
@@ -40,7 +59,6 @@ preflight() {
             existing=true
         fi
     done
-    echo 'The fixed sudo helper switches to the active desktop user before requesting KDE approval.'
     if $existing; then
         confirm 'Upgrade Screenpeek and replace the installed code, service and helper policy?'
     fi
@@ -91,19 +109,18 @@ prepare_tls() {
         cp "$config_dir"/server.{crt,key} "$stage/"
     else
         [[ $host =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]] || die 'Invalid hostname.'
-        openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 \
+        quiet_check openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 \
             -noenc -sha256 -days 365 -keyout "$key" -out "$cert" -subj "/CN=$host" \
             -addext "subjectAltName=DNS:$host,DNS:$host.local" \
             -addext 'basicConstraints=critical,CA:FALSE' -addext 'extendedKeyUsage=serverAuth'
     fi
     # Older certificates may cover only the short name and a previous IP.
-    openssl verify -trusted "$cert" -partial_chain -purpose sslserver -verify_hostname "$host" "$cert"
+    quiet_check openssl verify -trusted "$cert" -partial_chain -purpose sslserver -verify_hostname "$host" "$cert"
     python3 -I - "$cert" "$key" <<'PY'
 import ssl, sys
 context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 context.load_cert_chain(sys.argv[1], sys.argv[2], password=b"")
 PY
-    openssl x509 -in "$cert" -noout -fingerprint -sha256 -enddate
 }
 
 prepare_files() {
@@ -118,8 +135,7 @@ prepare_files() {
 
     printf 'screenpeekd ALL=(root) NOPASSWD: /usr/local/bin/screenpeek-capture ""\n' > "$stage/screenpeekd"
     chmod 440 "$stage/screenpeekd"
-    visudo -cf "$stage/screenpeekd"
-    visudo -c
+    quiet_check visudo -cf "$stage/screenpeekd"
 }
 
 choose_firewall() {
@@ -214,7 +230,7 @@ deploy() {
     install -o root -g root -m 0755 "$stage/screenpeek.py" /usr/local/bin/screenpeek
     install -o root -g root -m 0755 "$stage/screenpeek-capture" /usr/local/bin/screenpeek-capture
     install -o root -g root -m 0440 "$stage/screenpeekd" /etc/sudoers.d/screenpeekd
-    visudo -c
+    check_sudoers
     install -o root -g root -m 0644 "$stage/$unit" "/etc/systemd/system/$unit"
     systemctl daemon-reload
     systemctl enable --now "$unit"
@@ -237,6 +253,8 @@ check_service() {
 
 main() {
     cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
+    [[ $EUID == 0 && -t 0 ]] || die 'Run sudo bash install.sh in a terminal.'
+    welcome
     umask 077
     preflight
     dependencies
@@ -255,12 +273,13 @@ main() {
     check_service
     trap - INT TERM
     trap 'rm -rf -- "$stage"' EXIT
-    echo "Open https://$host:$port/"
+    echo "Screenpeek is running at https://$host:$port/"
     if openssl verify -trusted "$stage/server.crt" -partial_chain -verify_hostname "$host.local" \
             "$stage/server.crt" >/dev/null 2>&1; then
         echo "With mDNS you can also use https://$host.local:$port/"
     fi
-    echo 'Verify the SHA-256 fingerprint before signing in. Approve sharing locally in KDE.'
+    echo 'Before signing in, compare the browser certificate with this fingerprint:'
+    openssl x509 -in "$stage/server.crt" -noout -fingerprint -sha256
 }
 
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then main; fi

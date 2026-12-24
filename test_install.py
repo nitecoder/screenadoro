@@ -14,6 +14,52 @@ SCRIPT = Path(__file__).with_name("install.sh").read_text()
 
 
 class Installer(unittest.TestCase):
+    def test_opening_confirmation(self):
+        for answer, expected in [("", 1), ("n", 1), ("y", 0)]:
+            result = subprocess.run(
+                [
+                    "bash",
+                    "-c",
+                    'source "$1"; welcome; echo accepted',
+                    "test",
+                    str(Path(__file__).with_name("install.sh")),
+                ],
+                input=answer + "\n",
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertIn("Screenpeek installer", result.stdout)
+            self.assertEqual(result.returncode, expected)
+            self.assertEqual("accepted" in result.stdout, expected == 0)
+
+    def test_sudoers_diagnostics(self):
+        for status in (0, 1):
+            result = subprocess.run(
+                [
+                    "bash",
+                    "-c",
+                    """
+                source "$1"
+                visudo() { echo 'parsed OK'; echo 'test diagnostic' >&2; return "$status"; }
+                status=$2
+                check_sudoers
+                """,
+                    "test",
+                    str(Path(__file__).with_name("install.sh")),
+                    str(status),
+                ],
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertEqual(result.returncode, status)
+            self.assertEqual(result.stdout, "")
+            if status:
+                self.assertIn("test diagnostic", result.stderr)
+            else:
+                self.assertEqual(result.stderr, "")
+
     def test_missing_packages_only(self):
         # Model an installed GStreamer stack pinned to an older release.
         script = """
@@ -182,6 +228,10 @@ exit 17
                     text=True,
                 )
                 self.assertEqual(result.returncode == 0, success, result.stderr)
+                if success:
+                    self.assertEqual(result.stdout + result.stderr, "")
+                else:
+                    self.assertTrue(result.stderr)
                 return stage
 
             first = prepare("first")
