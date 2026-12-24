@@ -29,7 +29,7 @@ class Installer(unittest.TestCase):
                 capture_output=True,
                 check=False,
             )
-            self.assertIn("Screenpeek installer", result.stdout)
+            self.assertIn("Screenadoro installer", result.stdout)
             self.assertEqual(result.returncode, expected)
             self.assertEqual("accepted" in result.stdout, expected == 0)
 
@@ -120,12 +120,12 @@ source "$2"
 # BSD cp lacks GNU --remove-destination. Only touch the disposable fixture.
 cp() { command cp -p "$3" "$4"; }
 root=$1
-config_dir=$root/etc/screenpeek
-app_dir=$root/opt/screenpeekd
+config_dir=$root/etc/screenadoro
+app_dir=$root/opt/screenadorod
 cd "$root"
 stage=$root/stage
 backup=$root/backup
-unit=screenpeekd.service
+unit=screenadorod.service
 state=enabled
 running=true
 files=("$root/old" "$root/new")
@@ -153,13 +153,113 @@ exit 17
             self.assertEqual(
                 (root / "calls").read_text().splitlines(),
                 [
-                    "stop screenpeekd.service",
+                    "stop screenadorod.service",
                     "daemon-reload",
-                    "enable screenpeekd.service",
-                    "reset-failed screenpeekd.service",
-                    "start screenpeekd.service",
+                    "enable screenadorod.service",
+                    "reset-failed screenadorod.service",
+                    "start screenadorod.service",
                 ],
             )
+
+    def test_failed_transition_restores_previous_service(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            result = subprocess.run(
+                [
+                    "bash",
+                    "-c",
+                    """
+                source "$2"
+                cd "$1"
+                config_dir=$PWD/config app_dir=$PWD/app unit_dir=$PWD
+                stage=$PWD/stage backup=$PWD/backup
+                migrating=true legacy_state=enabled legacy_running=true
+                state=not-found running=false
+                legacy_files=("$unit_dir/$legacy_unit")
+                files=("$unit_dir/$unit" "${legacy_files[@]}")
+                mkdir -p "$stage" "$backup$PWD"
+                echo old > "$unit_dir/$legacy_unit"
+                command cp "$unit_dir/$legacy_unit" "$backup$unit_dir/$legacy_unit"
+                cp() { command cp -p "$3" "$4"; }
+                systemctl() { echo "$*" >> calls; }
+                install() {
+                    [[ ! -e $unit_dir/$legacy_unit ]] || exit 23
+                    echo new > "$unit_dir/$unit"
+                    return 17
+                }
+                deploy
+                """,
+                    "test",
+                    tmp,
+                    str(INSTALL),
+                ],
+                check=False,
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(result.returncode, 17, result.stderr)
+            self.assertFalse((root / "screenadorod.service").exists())
+            self.assertEqual((root / "screenpeekd.service").read_text(), "old\n")
+            calls = (root / "calls").read_text().splitlines()
+            self.assertEqual(calls[0], "disable --now screenpeekd.service")
+            self.assertEqual(
+                calls[-2:], ["enable screenpeekd.service", "start screenpeekd.service"]
+            )
+
+    def test_previous_release_configuration(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            previous = root / "screenpeek"
+            previous.mkdir()
+            config = {
+                "bind": "127.0.0.1",
+                "port": 18444,
+                "password": {"salt": "12" * 16, "hash": "ab" * 32},
+            }
+            (previous / "control.json").write_text(json.dumps(config))
+            shutil.copy(INSTALL.with_name("settings.py"), root)
+            result = subprocess.run(
+                [
+                    "bash",
+                    "-c",
+                    """
+                source "$1"
+                cd "$2"
+                umask 077
+                host=localhost
+                unit_dir=$PWD
+                legacy_app=$PWD/screenpeekd
+                legacy_config=$PWD/screenpeek
+                app_dir=$PWD/screenadorod
+                config_dir=$PWD/screenadoro
+                mkdir "$legacy_app" "$legacy_app/web"
+                touch "$legacy_app/screenpeekd.py" "$legacy_app/web/history.js"
+                echo 'ExecStart=/usr/bin/python /opt/screenpeekd/screenpeekd.py' > "$legacy_unit"
+                stage=$legacy_config
+                prepare_tls
+                prepare_history_key
+                stage=$PWD
+                directories=()
+                detect_previous_release
+                $migrating
+                stage_configuration "$legacy_config" "$legacy_app"
+                [[ $bind == 127.0.0.1 && $port == 18444 ]]
+                [[ $config_dir == "$PWD/screenadoro" ]]
+                touch "$unit"
+                if (detect_previous_release); then exit 2; fi
+            """,
+                    "test",
+                    str(INSTALL),
+                    tmp,
+                ],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads((root / "control.json").read_text()), config)
+            for filename in ("server.crt", "server.key", "timeline.key"):
+                self.assertEqual((previous / filename).read_bytes(), (root / filename).read_bytes())
 
     def test_history_key_retained_across_upgrades(self):
         with tempfile.TemporaryDirectory() as tmp:

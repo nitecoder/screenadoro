@@ -28,7 +28,7 @@ OBJECT = "/org/freedesktop/portal/desktop"
 CAST = "org.freedesktop.portal.ScreenCast"
 REQUEST = "org.freedesktop.portal.Request"
 SESSION = "org.freedesktop.portal.Session"
-STATE = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "screenpeek"
+STATE = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "screenadoro"
 
 def msg(s):
     print(s, file=sys.stderr)
@@ -46,7 +46,7 @@ def active():
     if (p.get("User") != str(os.getuid()) or p.get("Seat") != "seat0"
             or p.get("Remote") != "no" or p.get("Type") != "wayland"
             or p.get("Active") != "yes" or p.get("Class") != "user"
-            or os.environ.get("SCREENPEEK_SESSION", s) != s):
+            or os.environ.get("SCREENADORO_SESSION", s) != s):
         raise RuntimeError("NO_ELIGIBLE_SESSION")
     if p.get("LockedHint") != "no":
         raise RuntimeError("LOCKED")
@@ -68,7 +68,7 @@ class Portal:
 
     def request(self, method, sig, prefix, options):
         # Subscribe before invoking the portal to avoid a response race.
-        token = "sp_" + uuid.uuid4().hex
+        token = "screenadoro_" + uuid.uuid4().hex
         options = dict(options, handle_token=v("s", token))
         sender = self.bus.get_unique_name()[1:].replace(".", "_")
         expected = f"{OBJECT}/request/{sender}/{token}"
@@ -113,7 +113,7 @@ class Portal:
 
     def start(self, restore):
         data = self.request("CreateSession", "(a{sv})", (),
-            {"session_handle_token": v("s", "sp_" + uuid.uuid4().hex)})
+            {"session_handle_token": v("s", "screenadoro_" + uuid.uuid4().hex)})
         self.session = data["session_handle"]
         options = {"types": v("u", 1), "multiple": v("b", False),
                    "persist_mode": v("u", 2)}
@@ -128,7 +128,7 @@ class Portal:
         # Do not suppress the portal's own screen-sharing indicator.
         self.bus.call_sync("org.freedesktop.Notifications",
             "/org/freedesktop/Notifications", "org.freedesktop.Notifications",
-            "Notify", v("(susssasa{sv}i)", ("Screenpeek", 0,
+            "Notify", v("(susssasa{sv}i)", ("Screenadoro", 0,
             icon, title, body, [], {"urgency": v("y", 1), "transient": v("b", transient)},
             8000 if transient else 5000)), GLib.VariantType.new("(u)"),
             Gio.DBusCallFlags.NONE, 5000, None)
@@ -213,10 +213,10 @@ def popup(session, mode, text):
         QVBoxLayout,
     )
 
-    app = QApplication.instance() or QApplication(["Screenpeek"])
+    app = QApplication.instance() or QApplication(["Screenadoro"])
     dialog = QDialog()
-    app.setApplicationName("Screenpeek")
-    dialog.setWindowTitle("Screenpeek · Message from home")
+    app.setApplicationName("Screenadoro")
+    dialog.setWindowTitle("Screenadoro · Message from home")
     dialog.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint)
     layout = QVBoxLayout(dialog)
     layout.setContentsMargins(30, 24, 30, 24)
@@ -301,10 +301,15 @@ def main():
     os.umask(0o077)
     if args.action == "message":
         return show_message()
+    # Run only as the desktop user. KDE still decides whether the token is valid.
+    first_use = not STATE.exists()
+    previous = STATE.with_name("screenpeek") / "restore-token"
     STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
     tokenfile = STATE / "restore-token"
     with (STATE / "lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if first_use and previous.is_file() and not previous.is_symlink() and not tokenfile.exists():
+            previous.rename(tokenfile)
         if args.action == "forget":
             tokenfile.unlink(missing_ok=True)
             msg("Saved restore token forgotten. KDE may ask again on the next request.")
@@ -352,5 +357,5 @@ if __name__ == "__main__":
     try:
         main()
     except (RuntimeError, OSError, GLib.Error, subprocess.SubprocessError) as exc:
-        msg(f"screenpeek: {exc}")
+        msg(f"screenadoro: {exc}")
         sys.exit(1)

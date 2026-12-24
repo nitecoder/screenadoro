@@ -8,7 +8,7 @@ import secrets
 import sys
 from pathlib import Path
 
-CONFIG = Path("/etc/screenpeek/control.json")
+CONFIG = Path("/etc/screenadoro/control.json")
 
 
 def digest(password, salt):
@@ -18,7 +18,7 @@ def digest(password, salt):
 
 
 def make_password():
-    first = getpass.getpass("Screenpeek password (minimum 16 characters): ")
+    first = getpass.getpass("Screenadoro password (minimum 16 characters): ")
     second = getpass.getpass("Confirm: ")
     if first != second or len(first) < 16 or len(first.encode()) > 256:
         raise SystemExit(
@@ -62,4 +62,4 @@ def prepare(source, destination):
 
 
 if __name__ == "__main__":
-    prepare(CONFIG, Path(__file__).with_name("control.json"))
+    prepare(Path(sys.argv[1]), Path(__file__).with_name("control.json"))

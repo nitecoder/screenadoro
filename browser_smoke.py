@@ -16,14 +16,14 @@ from zipfile import ZipFile
 import uvicorn
 from playwright.sync_api import expect, sync_playwright
 
-import screenpeekd as daemon
+import screenadorod as daemon
 
 
 def login_without_capture(page, password):
     page.evaluate(
         """async password => {
                   const r = await fetch('/v1/login', {method:'POST',
-                    headers:{'Content-Type':'application/json','X-Screenpeek-Request':'1'},
+                    headers:{'Content-Type':'application/json','X-Screenadoro-Request':'1'},
                     body:JSON.stringify({password})});
                   if (!r.ok) throw Error(await r.text());
                 }""",
@@ -159,6 +159,7 @@ def run_test(directory):
                         stdout=subprocess.DEVNULL,
                     )
                 page.goto(f"https://localhost:{port}/")
+                expect(page.locator("h1")).to_have_text("Screenadoro")
                 page.fill("#password", "wrong")
                 page.click("#sign-in")
                 expect(page.locator("#status")).to_have_text("Incorrect password")
@@ -181,6 +182,7 @@ def run_test(directory):
                 expect(page.locator(".shot")).to_have_count(1)
                 with page.expect_download() as current:
                     page.click("#download")
+                assert current.value.suggested_filename.startswith("screenadoro-")
                 assert current.value.path().read_bytes() == frame
                 with page.expect_download() as direct:
                     page.click(".direct-download")
@@ -257,7 +259,7 @@ def run_test(directory):
                 assert capture.call_count == previous_calls
                 # Inspect IndexedDB independently of the viewer's decryption code.
                 assert page.evaluate("""async () => {
-                  const request = indexedDB.open('screenpeek');
+                  const request = indexedDB.open('screenadoro');
                   const db = await new Promise(resolve => request.onsuccess=()=>resolve(request.result));
                   const getAll = name => new Promise(resolve => {
                     const r = db.transaction(name).objectStore(name).getAll();

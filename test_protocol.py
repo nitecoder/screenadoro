@@ -6,7 +6,7 @@ import secrets
 import time
 from unittest.mock import patch
 
-import screenpeekd as d
+import screenadorod as d
 
 
 async def call(
@@ -22,7 +22,7 @@ async def call(
 
     h = [(b"host", b"cachy:18443")]
     if marker:
-        h.append((b"x-screenpeek-request", b"1"))
+        h.append((b"x-screenadoro-request", b"1"))
     if cookie:
         h.append((b"cookie", cookie))
     if origin:
@@ -72,7 +72,7 @@ async def test():
         )
         assert status == 200
         c = h[b"set-cookie"]
-        assert b"Secure" in c and c.startswith(b"__Host-screenpeek=")
+        assert b"Secure" in c and c.startswith(b"__Host-screenadoro=")
         assert all(x in c for x in [b"HttpOnly", b"SameSite=Strict", b"Path=/"])
         cookie = c.split(b";")[0]
         viewer = (await call(app, "/view", cookie=cookie))[2]

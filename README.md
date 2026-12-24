@@ -1,20 +1,36 @@
-# Screenpeek Web
+# Screenadoro
 
 Open a browser, sign in and request a snapshot of the active local KDE Wayland
 desktop, send a message and review the last day in the browser timeline.
-Screenpeek provides no remote keyboard or mouse input, audio or server-side image archive.
+Screenadoro provides no remote keyboard or mouse input, audio or server-side image archive.
 
-Screenpeek generates its own HTTPS certificate. No domain registration,
+Screenadoro generates its own HTTPS certificate. No domain registration,
 external certificate provider or separate enrollment step is needed. Restrict
 the firewall to trusted devices and keep the port off the public internet.
 
+## Upgrading from Screenpeek
+
+Close old browser tabs and run the new installer as described below. It asks
+before replacing a recognized installation. It backs up the old files, stops
+and disables the previous service, then installs `screenadorod.service` with
+a dedicated account. The HTTPS port, address, password verifier, certificate
+and existing timeline key carry over. A failed deployment attempts to restore
+the previous files and service state. The former system account is left in
+place without the old sudo rule.
+
+Sign in again using the same browser profile and URL to access existing
+history and pins. The old database name is retained for those profiles.
+On first desktop use, Screenadoro moves that user's existing restore token
+to its own state directory. KDE can still request approval. The CLI commands
+are now `screenadoro enroll`, `screenadoro capture` and `screenadoro forget`.
+
 ## Install on CachyOS
 
-Copy the single `screenpeek-<revision>.tar.gz` file to the laptop. In an
+Copy the single `screenadoro-<revision>.tar.gz` file to the laptop. In an
 interactive terminal, extract it into a fresh directory and review the
 installer before running it. Replace the example filename below with yours.
 
-    archive=screenpeek-0123456789ab.tar.gz
+    archive=screenadoro-0123456789ab.tar.gz
     tar -xzf "$archive"
     cd "${archive%.tar.gz}"
 
@@ -46,14 +62,14 @@ Browsers may warn about the self-signed certificate. Only trust the verified
 certificate on your viewing device. Stop if it differs. To display it again
 on the laptop, run
 
-    sudo openssl x509 -in /etc/screenpeek/server.crt -noout -fingerprint -sha256 -enddate
+    sudo openssl x509 -in /etc/screenadoro/server.crt -noout -fingerprint -sha256 -enddate
 
 Keep the private key on the laptop. The generated certificate covers the
 short hostname and its .local name for 365 days.
 
-The installer uses pacman, creates a non-root screenpeekd account and installs
+The installer uses pacman, creates a non-root screenadorod account and installs
 a systemd service. The sudo grant permits only the root-owned
-`/usr/local/bin/screenpeek-capture` with either no arguments for capture or
+`/usr/local/bin/screenadoro-capture` with either no arguments for capture or
 the single literal argument `message`. The helper obtains the active
 seat0 session from logind, switches groups and UID, then starts the capture
 backend as that desktop user. Message text is passed through stdin. Neither the browser nor the configuration
@@ -65,7 +81,7 @@ user session before requesting access and around frame acquisition.
 With active UFW, setup detects connected private IPv4 networks on physical
 interfaces. Select an interface if prompted. For example, setup might propose
 
-    ufw allow in on wlan0 from 192.168.1.0/24 to any port 18443 proto tcp comment 'Screenpeek LAN'
+    ufw allow in on wlan0 from 192.168.1.0/24 to any port 18443 proto tcp comment 'Screenadoro LAN'
 
 Enter **y** to approve, a narrower source IP or subnet to revise the proposal,
 or **Enter** to leave existing rules alone. For example, enter the viewing
@@ -74,7 +90,8 @@ be within the selected LAN, /16 or narrower. Check the network before accepting.
 The same subnet can occur on another Wi-Fi network. The rule survives reboot.
 
 Setup applies the rule only after local HTTPS responds. It asks before replacing
-a previous rule labeled `Screenpeek LAN`. Earlier `Screenpeek HTTPS` rules or
+a previous rule labeled `Screenadoro LAN` or `Screenpeek LAN`. An identical
+rule keeps its existing label. Earlier `Screenpeek HTTPS` rules or
 manually added rules may still allow broader access. Review them separately.
 Setup leaves inactive or absent UFW alone. Skipping the rule does not close
 existing access. With no firewall, the default listener can be widely reachable.
@@ -99,10 +116,10 @@ Numbers change after deletion.
 ### Tailscale
 
 The interface-specific rule does not open tailscale0. LAN and Tailscale can
-coexist, but LAN clients can reach Screenpeek independently of tailnet grants.
+coexist, but LAN clients can reach Screenadoro independently of tailnet grants.
 For private [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve)
 access only, skip the LAN rule, remove old allows, set `bind` to `127.0.0.1`
-in /etc/screenpeek/control.json and restart screenpeekd. Verify the loopback
+in /etc/screenadoro/control.json and restart screenadorod. Verify the loopback
 listener with ss. Configure Serve separately with an HTTPS backend, restrict
 tailnet access to approved devices and verify login and capture through the
 proxy. Do not forward the port on the router or use Funnel.
@@ -123,12 +140,12 @@ On the first request, the person at the laptop approves sharing and selects
 the display in KDE. Denying the prompt returns no screenshot. KDE may offer
 one-time or persistent access. Each user's restore token stays under their
 own state directory. A successful one-time grant works for that request.
-KDE can ask again after account changes, revocation or expiry. Screenpeek
+KDE can ask again after account changes, revocation or expiry. Screenadoro
 posts a notification and keeps the portal sharing indicator intact.
 
-The desktop user can revoke access in KDE. Running `screenpeek forget` as
+The desktop user can revoke access in KDE. Running `screenadoro forget` as
 that user removes the local restore token. A later request can prompt again.
-Optional `screenpeek enroll` requests persistent approval locally.
+Optional `screenadoro enroll` requests persistent approval locally.
 
 Sign-in requests the first screenshot. After that, only **Refresh** requests
 another. If sign-in finishes in a hidden tab, click Refresh when returning.
@@ -163,7 +180,7 @@ a running, unlocked viewer from someone using the same browser.
 Close older tabs before upgrading. At the next sign-in on each browser
 origin the viewer converts old records one at a time. Previously saved
 plaintext may remain on disk until conversion completes or in old backups.
-Keep `/etc/screenpeek/timeline.key` in a protected backup. Losing this file
+Keep `/etc/screenadoro/timeline.key` in a protected backup. Losing this file
 makes encrypted history unreadable. Keep it across password and certificate
 changes. Exported JPEG and ZIP files are unencrypted.
 
@@ -198,10 +215,10 @@ Messages are never queued for an offline desktop.
 
 ## Operations
 
-    systemctl status screenpeekd --no-pager
-    sudo journalctl -u screenpeekd -n 50 --no-pager
-    sudo systemctl restart screenpeekd
-    sudo systemctl disable --now screenpeekd
+    systemctl status screenadorod --no-pager
+    sudo journalctl -u screenadorod -n 50 --no-pager
+    sudo systemctl restart screenadorod
+    sudo systemctl disable --now screenadorod
 
 Upgrades keep the bind address, port, password verifier and TLS pair.
 An existing fixed bind remains fixed. To migrate it, review firewall access,
@@ -217,7 +234,7 @@ A partial, expired, mismatched or incorrectly named pair stops the upgrade
 before service replacement. Restore the old files if you cancel renewal.
 
 Before replacing managed files the installer saves them in a root-only
-/var/backups/screenpeek.* directory. It checks the HTTPS login page after
+/var/backups/screenadoro.* directory. It checks the HTTPS login page after
 startup and attempts to restore files and service state on deployment failure.
 Rollback also attempts to undo this installation’s UFW changes. Packages and
 service account changes remain. For interrupted installs inspect UFW and
@@ -228,16 +245,16 @@ Protect and retire backups containing TLS and timeline keys and password verifie
 To uninstall the service while retaining the standalone CLI and enrollment,
 disable and stop it first, then remove the unit and sudo rule.
 
-    sudo rm /etc/systemd/system/screenpeekd.service /etc/sudoers.d/screenpeekd
+    sudo rm /etc/systemd/system/screenadorod.service /etc/sudoers.d/screenadorod
     sudo systemctl daemon-reload
 
-Review /opt/screenpeekd, /etc/screenpeek, the helper, backups, service
+Review /opt/screenadorod, /etc/screenadoro, the helper, backups, service
 account and UFW rule separately before removing any remaining files.
 
 ## Build a transfer archive
 
 From the Git checkout on the development machine, run `make dist`. This
-creates `dist/screenpeek-<revision>.tar.gz` from the current commit. Commit
+creates `dist/screenadoro-<revision>.tar.gz` from the current commit. Commit
 any changes to the packaged files first. The archive contains this README,
 the installer and the service files. Local settings, passwords, certificates,
 screenshots, tests and Git history are excluded.
@@ -246,7 +263,7 @@ screenshots, tests and Git history are excluded.
 
     python3 test_protocol.py
     python3 -m unittest -v
-    python3 -m py_compile settings.py screenpeek.py screenpeekd.py firewall.py screenpeek-capture
+    python3 -m py_compile settings.py screenadoro.py screenadorod.py firewall.py screenadoro-capture
     bash -n install.sh
 
 The offline tests require OpenSSL 3 and use simulated identities, portals and images. The viewer

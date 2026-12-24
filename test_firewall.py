@@ -34,10 +34,11 @@ class Firewall(unittest.TestCase):
         if args == ("show", "added"):
             return "\n".join(self.rules)
         if args[0] == "delete":
-            self.rules.remove(fw.managed(" ".join(args[1:])))
+            rule = "ufw " + " ".join(args[1:]) + " comment "
+            self.rules.remove(next(line for line in self.rules if line.startswith(rule)))
         else:
-            self.assertEqual(args[-2:], ("comment", fw.LABEL))
-            self.rules.add(fw.managed(" ".join(args[:-2])))
+            self.assertEqual(args[-2], "comment")
+            self.rules.add(fw.managed(" ".join(args[:-2]), args[-1]))
 
     def plan(self, *answers):
         with patch("builtins.input", side_effect=answers):
@@ -62,10 +63,19 @@ class Firewall(unittest.TestCase):
         fw.update(self.path, rollback=True)
         self.assertEqual(self.rules, {fw.managed(self.rule)})
 
+    def test_restore_previous_label_on_rollback(self):
+        old = fw.managed(self.rule, "Screenpeek LAN")
+        self.rules.add(old)
+        new = self.plan("192.168.1.19", "y", "y")["new"]
+        fw.update(self.path)
+        self.assertEqual(self.rules, {fw.managed(new)})
+        fw.update(self.path, rollback=True)
+        self.assertEqual(self.rules, {old})
+
     def test_skip_and_existing(self):
         self.assertIsNone(self.plan(""))
         self.assertIsNone(fw.plan("127.0.0.1", "18443"))
-        for suffix in ("", " comment 'manual'", " comment 'Screenpeek LAN'"):
+        for suffix in ("", " comment 'manual'", " comment 'Screenadoro LAN'"):
             existing = "ufw " + self.rule + suffix
             self.rules = {existing}
             self.assertIsNone(self.plan("y"))

@@ -1,20 +1,20 @@
 [Unit]
-Description=Screenpeek authorized screenshot HTTPS service
+Description=Screenadoro authorized screenshot HTTPS service
 Wants=network-online.target
 After=network-online.target
 
 [Service]
 Type=simple
-User=screenpeekd
-Group=screenpeekd
-ExecStart=/usr/bin/python /opt/screenpeekd/screenpeekd.py
+User=screenadorod
+Group=screenadorod
+ExecStart=/usr/bin/python /opt/screenadorod/screenadorod.py
 Restart=on-failure
 RestartSec=3
 UMask=0077
 ProtectSystem=full
 PrivateTmp=yes
 ProtectKernelTunables=yes
-ReadOnlyPaths=/opt/screenpeekd
+ReadOnlyPaths=/opt/screenadorod
 ProtectControlGroups=yes
 # sudo must be able to execute the narrowly authorized active-session helper.
 

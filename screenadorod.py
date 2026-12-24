@@ -1,4 +1,4 @@
-"""LAN-only authenticated Screenpeek service; retains desktop portal consent."""
+"""LAN-only authenticated Screenadoro service; retains desktop portal consent."""
 
 import argparse
 import asyncio
@@ -19,9 +19,9 @@ from pathlib import Path
 
 from settings import CONFIG, digest, load_config
 
-CAPTURE = ["/usr/bin/sudo", "-n", "-H", "/usr/local/bin/screenpeek-capture"]
+CAPTURE = ["/usr/bin/sudo", "-n", "-H", "/usr/local/bin/screenadoro-capture"]
 MAX_JPEG = 20 * 1024 * 1024
-LOG = logging.getLogger("screenpeek")
+LOG = logging.getLogger("screenadoro")
 
 
 def check_password(password, record):
@@ -81,7 +81,7 @@ def run_capture():
 
 
 def capture_image():
-    # Fixed command; all permission checks and the visible notification remain in Screenpeek.
+    # Fixed command; all permission checks and the visible notification remain in Screenadoro.
     try:
         result = run_capture()
     except OverflowError:
@@ -170,7 +170,7 @@ ASSETS = {
         ("timeline.js", b"application/javascript; charset=utf-8"),
     )
 }
-COOKIE = "__Host-screenpeek"
+COOKIE = "__Host-screenadoro"
 COOKIE_FLAGS = "Path=/; Secure; HttpOnly; SameSite=Strict"
 IDLE_SECONDS = 20 * 60
 SESSION_SECONDS = 2 * 60 * 60
@@ -286,7 +286,7 @@ class App:
     @staticmethod
     def same_origin(headers):
         # A non-simple header plus no CORS permission blocks cross-origin browser POSTs.
-        if [v for k, v in headers if k == b"x-screenpeek-request"] != [b"1"]:
+        if [v for k, v in headers if k == b"x-screenadoro-request"] != [b"1"]:
             return False
         origins = [v for k, v in headers if k == b"origin"]
         hosts = [v for k, v in headers if k == b"host"]

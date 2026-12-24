@@ -9,7 +9,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-LABEL = "Screenpeek LAN"
+LABEL = "Screenadoro LAN"
+PREVIOUS_LABEL = "Screenpeek LAN"
 PRIVATE = tuple(map(ipaddress.IPv4Network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))
 INTERFACE = r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}"
 
@@ -70,8 +71,8 @@ def propose(bind, port):
         print(f"Enter a host or subnet within {net} with prefix /16 or longer.")
 
 
-def managed(rule):
-    return f"ufw {rule} comment '{LABEL}'"
+def managed(rule, label=LABEL):
+    return f"ufw {rule} comment '{label}'"
 
 
 def plan(bind, port):
@@ -89,33 +90,34 @@ def plan(bind, port):
         print("Existing firewall rules remain in effect.")
         return None
     old = None
+    old_label = LABEL
     for line in ufw("show", "added").splitlines():
         if line.split(" comment ", 1)[0] == "ufw " + new:
             print("Matching rule already exists. Leaving UFW unchanged.")
             return None
         match = re.fullmatch(
             rf"ufw (allow in on {INTERFACE} from [0-9./]+ to (?:any|[0-9.]+) "
-            rf"port [0-9]+ proto tcp) comment '{LABEL}'",
+            rf"port [0-9]+ proto tcp) comment '({LABEL}|{PREVIOUS_LABEL})'",
             line,
         )
         if match:
             if old:
                 raise SystemExit("Multiple managed LAN rules. Review sudo ufw show added.")
-            old = match[1]
+            old, old_label = match.groups()
     if old:
         print("Previous managed rule:", old)
         if input("Replace this rule? [y/N] ").strip().lower() != "y":
             return None
-    return {"new": new, "old": old}
+    return {"new": new, "old": old, "old_label": old_label}
 
 
-def change(rule, add):
+def change(rule, add, label=LABEL):
     args = rule.split()
     if add:
-        ufw(*args, "comment", LABEL)
+        ufw(*args, "comment", label)
     else:
         ufw("delete", *args)
-    if (managed(rule) in ufw("show", "added").splitlines()) != add:
+    if (managed(rule, label) in ufw("show", "added").splitlines()) != add:
         raise SystemExit("UFW rule verification failed. Check sudo ufw status numbered.")
 
 
@@ -123,7 +125,7 @@ def update(path, rollback=False):
     if not path.exists():
         return
     data = json.loads(path.read_text())
-    new, old = data["new"], data["old"]
+    new, old, old_label = data["new"], data["old"], data["old_label"]
     lines = ufw("show", "added").splitlines()
     marker = path.with_suffix(".started")
     if rollback:
@@ -131,17 +133,17 @@ def update(path, rollback=False):
             return
         if managed(new) in lines:
             change(new, False)
-        if old and managed(old) not in lines:
-            change(old, True)
+        if old and managed(old, old_label) not in lines:
+            change(old, True, old_label)
         return
     if any(line.split(" comment ", 1)[0] == "ufw " + new for line in lines) or (
-        old and managed(old) not in lines
+        old and managed(old, old_label) not in lines
     ):
         raise SystemExit("Firewall changed during setup. Review the rules and retry.")
     marker.touch()
     change(new, True)
     if old:
-        change(old, False)
+        change(old, False, old_label)
     print("Verified UFW rule:", new)
 
 

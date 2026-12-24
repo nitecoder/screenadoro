@@ -4,7 +4,7 @@
   const day = 24 * 60 * 60 * 1000;
   const modes = {gentle: 'Gentle', important: 'Important', shark: 'Grandpa Shark'};
   const outcomes = {ack: 'Acknowledged', closed: 'Closed without acknowledgment', unknown: 'No confirmation'};
-  const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('screenpeek') : null;
+  const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('screenadoro') : null;
   let limit = 40, pinnedOnly = false, revision = 0, stopped = false;
   let latest, selected, previewUrl, polling, pending;
   const thumbnails = [];
@@ -13,11 +13,34 @@
 
   // Keep full-size JPEGs separate so listing events only loads tiny previews.
   const vault = historyVault();
-  const db = new Promise((resolve, reject) => {
-    const open = indexedDB.open('screenpeek', 2);
+  // Keep existing profiles on their original database so pins and encrypted
+  // JPEGs survive the rename without copying or deleting the user's data.
+  async function databaseName() {
+    if (indexedDB.databases) {
+      const names = (await indexedDB.databases()).map(db => db.name);
+      if (names.includes('screenpeek') && !names.includes('screenadoro')) return 'screenpeek';
+      return 'screenadoro';
+    }
+    // Older browsers lack database enumeration. Abort creation on a fresh profile.
+    return new Promise((resolve, reject) => {
+      const probe = indexedDB.open('screenpeek');
+      probe.onupgradeneeded = () => {
+        probe.transaction.abort();
+        resolve('screenadoro');
+      };
+      probe.onerror = () => reject(probe.error);
+      probe.onsuccess = () => {
+        probe.result.close();
+        resolve('screenpeek');
+      };
+    });
+  }
+
+  const db = databaseName().then(name => new Promise((resolve, reject) => {
+    const open = indexedDB.open(name, 2);
     open.onblocked = () => {
       $('storage').hidden = false;
-      $('storage').textContent = 'Close older Screenpeek tabs to upgrade local history.';
+      $('storage').textContent = 'Close older Screenadoro tabs to upgrade local history.';
     };
     open.onupgradeneeded = event => {
       if (event.oldVersion === 1) return;
@@ -32,7 +55,7 @@
       open.result.onversionchange = () => open.result.close();
       resolve(open.result);
     };
-  });
+  }));
 
   const ready = Promise.all([db, vault.unlock()]).then(() => vault.migrate(rawTransaction));
 
@@ -184,7 +207,7 @@
   }
 
   function filename(at, suffix = '') {
-    return 'screenpeek-' + new Date(at).toISOString().replace(/[:.]/g, '-') + suffix + '.jpg';
+    return 'screenadoro-' + new Date(at).toISOString().replace(/[:.]/g, '-') + suffix + '.jpg';
   }
 
   function download({blob, at}, name = filename(at)) {
@@ -224,7 +247,7 @@
       else {
         const zip = await makeZip(shots);
         if (stopped) return;
-        download({blob:zip}, 'screenpeek-' + Date.now() + '.zip');
+        download({blob:zip}, 'screenadoro-' + Date.now() + '.zip');
       }
       $('status').textContent = 'Download started.';
     } catch (err) {
@@ -380,7 +403,7 @@
 
   async function post(path, data) {
     const options = {method:'POST', credentials:'same-origin', cache:'no-store', redirect:'error',
-      headers:{'X-Screenpeek-Request':'1'}};
+      headers:{'X-Screenadoro-Request':'1'}};
     if (data) {
       options.headers['Content-Type'] = 'application/json';
       options.body = JSON.stringify(data);

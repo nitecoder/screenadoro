@@ -22,7 +22,7 @@ def main():
     if uid < 1000 or uid == 65534:
         raise SystemExit("NO_ELIGIBLE_SESSION")
     user = pwd.getpwuid(uid)
-    if user.pw_name == "screenpeekd" or user.pw_gid == 0:
+    if user.pw_name == "screenadorod" or user.pw_gid == 0:
         raise SystemExit("NO_ELIGIBLE_SESSION")
 
     os.chdir("/")
@@ -32,11 +32,11 @@ def main():
     runtime = f"/run/user/{uid}"
     os.execve("/usr/bin/timeout", [
         "timeout", "--kill-after=2s", "120s", "/usr/bin/python", "-I",
-        "/usr/local/bin/screenpeek", "message" if sys.argv[1:] else "capture",
+        "/usr/local/bin/screenadoro", "message" if sys.argv[1:] else "capture",
     ], {"HOME": user.pw_dir, "USER": user.pw_name, "LOGNAME": user.pw_name,
         "PATH": "/usr/bin", "XDG_RUNTIME_DIR": runtime,
         "DBUS_SESSION_BUS_ADDRESS": f"unix:path={runtime}/bus",
-        "SCREENPEEK_SESSION": session})
+        "SCREENADORO_SESSION": session})
 
 
 if __name__ == "__main__":

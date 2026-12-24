@@ -6,7 +6,7 @@ import sys
 import unittest
 from unittest.mock import Mock, patch
 
-import screenpeekd as daemon
+import screenadorod as daemon
 from test_desktop import backend
 from test_protocol import call
 

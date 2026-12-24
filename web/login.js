@@ -14,7 +14,7 @@ form.addEventListener('submit', async (e) => {
       credentials: 'same-origin',
       cache: 'no-store',
       redirect: 'error',
-      headers: { 'Content-Type': 'application/json', 'X-Screenpeek-Request': '1' },
+      headers: { 'Content-Type': 'application/json', 'X-Screenadoro-Request': '1' },
       body: JSON.stringify({ password: password.value }),
     });
     if (!r.ok) throw new Error(await r.text());

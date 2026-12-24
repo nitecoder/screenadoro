@@ -11,7 +11,7 @@ from unittest.mock import Mock, call, patch
 
 
 def backend():
-    spec = importlib.util.spec_from_file_location("backend", Path(__file__).with_name("screenpeek.py"))
+    spec = importlib.util.spec_from_file_location("backend", Path(__file__).with_name("screenadoro.py"))
     module = importlib.util.module_from_spec(spec)
     with patch.dict(sys.modules, {"gi": Mock(), "gi.repository": Mock()}):
         spec.loader.exec_module(module)
@@ -20,7 +20,7 @@ def backend():
 
 class Desktop(unittest.TestCase):
     def test_helper_switches_before_exec(self):
-        helper = runpy.run_path(str(Path(__file__).with_name("screenpeek-capture")))["main"]
+        helper = runpy.run_path(str(Path(__file__).with_name("screenadoro-capture")))["main"]
         for uid in (1001, 1002, 0):
             user = Mock(pw_gid=uid, pw_name=f"user{uid}", pw_dir=f"/home/user{uid}")
             system = Mock()
@@ -40,7 +40,25 @@ class Desktop(unittest.TestCase):
                 env = system.execve.call_args.args[2]
                 self.assertEqual(env["HOME"], user.pw_dir)
                 self.assertEqual(env["XDG_RUNTIME_DIR"], f"/run/user/{uid}")
-                self.assertEqual(env["SCREENPEEK_SESSION"], "c2")
+                self.assertEqual(env["SCREENADORO_SESSION"], "c2")
+
+    def test_previous_desktop_authorization(self):
+        app = backend()
+        with tempfile.TemporaryDirectory() as tmp, patch.object(os, "getuid", return_value=1001), \
+                patch.object(os, "umask"), patch.object(sys, "argv", ["screenadoro", "capture"]), \
+                patch.object(app, "active", return_value="c2"), patch.object(app, "Portal") as factory:
+            app.STATE = Path(tmp) / "screenadoro"
+            old = Path(tmp) / "screenpeek" / "restore-token"
+            old.parent.mkdir()
+            old.write_text("previous-token")
+            portal = factory.return_value
+            portal.start.side_effect = RuntimeError("CAPTURE_DENIED")
+            with self.assertRaisesRegex(RuntimeError, "CAPTURE_DENIED"):
+                app.main()
+            portal.start.assert_called_once_with("previous-token")
+            portal.frame.assert_not_called()
+            self.assertFalse(old.exists())
+            self.assertEqual((app.STATE / "restore-token").read_text(), "previous-token")
 
     def test_session_lookup_timeout(self):
         app = backend()
@@ -58,7 +76,7 @@ class Desktop(unittest.TestCase):
         for override in ("LockedHint=yes", "Remote=yes", "Class=greeter", "User=1002",
                          "Type=x11", "Active=no", "Seat=seat1", ""):
             with self.subTest(override=override), patch.object(os, "getuid", return_value=1001), \
-                    patch.dict(os.environ, SCREENPEEK_SESSION="c2" if override else "c3"), \
+                    patch.dict(os.environ, SCREENADORO_SESSION="c2" if override else "c3"), \
                     patch.object(app.subprocess, "check_output", side_effect=["c2", properties+"\n"+override]), \
                     self.assertRaises(RuntimeError):
                 app.active()
@@ -66,10 +84,10 @@ class Desktop(unittest.TestCase):
     def test_first_prompt_denial_and_reuse(self):
         app = backend()
         with tempfile.TemporaryDirectory() as tmp, patch.object(os, "getuid", return_value=1001), \
-                patch.object(os, "umask"), patch.object(sys, "argv", ["screenpeek", "capture"]), \
+                patch.object(os, "umask"), patch.object(sys, "argv", ["screenadoro", "capture"]), \
                 patch.object(app, "active", return_value="c2"), patch.object(app, "Portal") as factory, \
                 patch.object(sys, "stdout", Mock(buffer=io.BytesIO())):
-            app.STATE = Path(tmp)
+            app.STATE = Path(tmp) / "screenadoro"
             portal = factory.return_value
             portal.start.side_effect = [RuntimeError("CAPTURE_DENIED"),
                                         {"streams": [(1, {})], "restore_token": "first"},
