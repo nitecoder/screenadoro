@@ -6,7 +6,7 @@ import time
 from unittest.mock import patch
 import screenpeekd as d
 
-async def call(app, path, method="GET", cookie=None, data=None, scheme="https", origin=None, marker=True):
+async def call(app, path, method="GET", cookie=None, data=None, scheme="http", origin=None, marker=True):
     events = []
     async def send(event): events.append(event)
     async def receive(): return {"type":"http.request","body":json.dumps(data).encode(),"more_body":False}
@@ -29,15 +29,16 @@ async def test():
         assert b'Auto-refresh' not in body
         assert (await call(app,"/view"))[2] == body
         assert (await call(app,"/v1/screenshot","POST"))[0] == 401
-        assert (await call(app,"/v1/login","POST",data={"password":pw},scheme="http"))[0] == 400
+        assert (await call(app,"/v1/login","POST",data={"password":pw},scheme="https"))[0] == 400
         assert (await call(app,"/v1/login","POST",data={"password":pw},marker=False))[0] == 403
-        assert (await call(app,"/v1/login","POST",data={"password":pw},origin=b"https://evil.example"))[0] == 403
+        assert (await call(app,"/v1/login","POST",data={"password":pw},origin=b"http://evil.example"))[0] == 403
         assert (await call(app,"/v1/login","POST",data={"password":"wrong"}))[0] == 401
         assert cap.call_count == 0
-        status,h,_ = await call(app,"/v1/login","POST",data={"password":pw},origin=b"https://cachy:18443")
+        status,h,_ = await call(app,"/v1/login","POST",data={"password":pw},origin=b"http://cachy:18443")
         assert status == 200
         c = h[b"set-cookie"]
-        assert all(x in c for x in [b"Secure",b"HttpOnly",b"SameSite=Strict",b"Path=/"])
+        assert b"Secure" not in c and c.startswith(b"screenpeek_session=")
+        assert all(x in c for x in [b"HttpOnly",b"SameSite=Strict",b"Path=/"])
         cookie = c.split(b";")[0]
         assert b"Auto-refresh" in (await call(app,"/view",cookie=cookie))[2]
         assert (await call(app,"/v1/screenshot","GET",cookie=cookie))[0] == 405
@@ -59,7 +60,7 @@ async def test():
         for _ in range(4):
             assert (await call(app,"/v1/login","POST",data={"password":"wrong"}))[0] == 401
         assert (await call(app,"/v1/login","POST",data={"password":pw}))[0] == 429
-    print("PASS: unauthenticated login page, HTTPS, CSRF, login, cookie, viewer, JPEG, cooldown, inactive session, logout, expiry, brute-force protection")
+    print("PASS: unauthenticated login page, HTTP, CSRF, login, cookie, viewer, JPEG, cooldown, inactive session, logout, expiry, brute-force protection")
 
 if __name__ == "__main__":
     asyncio.run(test())

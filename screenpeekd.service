@@ -1,5 +1,5 @@
 [Unit]
-Description=Screenpeek authorized screenshot HTTPS service
+Description=Screenpeek authorized screenshot HTTP service
 Wants=network-online.target
 After=network-online.target
 
@@ -13,7 +13,7 @@ RestartSec=3
 UMask=0077
 ProtectSystem=full
 PrivateTmp=yes
-# sudo must be able to execute the narrowly authorized desktop-user wrapper.
+# sudo must be able to execute the narrowly authorized active-session helper.
 
 [Install]
 WantedBy=multi-user.target

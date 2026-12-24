@@ -1,9 +1,7 @@
 """Exercise isolated pieces of the installer without root or system changes."""
 from pathlib import Path
 import json
-import shutil
 import socket
-import ssl
 import threading
 from unittest.mock import patch
 import subprocess
@@ -49,32 +47,17 @@ exit 17
                              ["stop screenpeekd.service", "daemon-reload",
                               "enable screenpeekd.service", "start screenpeekd.service"])
 
-    @unittest.skipUnless(shutil.which("openssl"), "requires openssl")
-    def test_tls_preflight(self):
-        check = SCRIPT.split("<<'PYTLS'\n")[1].split("\nPYTLS")[0]
+    def test_config_preflight(self):
+        check = SCRIPT.split("<<'PYCONFIG'\n")[1].split("\nPYCONFIG")[0]
         with tempfile.TemporaryDirectory() as tmp:
             config = Path(tmp) / "control.json"
-            config.write_text(json.dumps({"password": {"salt": "00"*16, "hash": "00"*32}}))
+            for size, expected in ((32, True), (0, False)):
+                config.write_text(json.dumps({"password": {"salt": "00"*16, "hash": "00"*size}}))
+                result = subprocess.run([sys.executable, "-I", "-c", check, tmp], capture_output=True)
+                self.assertEqual(result.returncode == 0, expected)
 
-            def validate():
-                return subprocess.run([sys.executable, "-I", "-c", check, tmp],
-                                      capture_output=True).returncode
-
-            subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
-                            "-subj", "/CN=localhost", "-out", "server.crt", "-keyout",
-                            "server.key"], cwd=tmp, check=True, capture_output=True)
-            self.assertEqual(validate(), 0)
-            self.check_readiness(tmp)
-            subprocess.run(["openssl", "genrsa", "-out", "server.key", "2048"],
-                           cwd=tmp, check=True, capture_output=True)
-            self.assertNotEqual(validate(), 0)
-
-    def check_readiness(self, tmp):
-        # Exercise the real TLS handshake and HTTP probe over an in-memory socket pair.
+    def test_readiness(self):
         check = SCRIPT.split("<<'PYREADY'\n")[1].split("\nPYREADY")[0]
-        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        cert = Path(tmp) / "server.crt"
-        context.load_cert_chain(cert, Path(tmp) / "server.key")
         class LocalSocket(socket.socket):
             def setsockopt(self, level, option, *args):
                 if (level, option) != (socket.IPPROTO_TCP, socket.TCP_NODELAY):
@@ -85,14 +68,14 @@ exit 17
         server.settimeout(3)
 
         def serve():
-            with context.wrap_socket(server, server_side=True) as stream:
+            with server as stream:
                 stream.recv(4096)
                 stream.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 17\r\n\r\n<form id="login">')
 
         thread = threading.Thread(target=serve)
         thread.start()
         try:
-            with patch.object(sys, "argv", ["probe", "127.0.0.1", "18443", str(cert)]), \
+            with patch.object(sys, "argv", ["probe", "127.0.0.1", "18443"]), \
                     patch.object(socket, "create_connection", return_value=client), \
                     patch("time.sleep"):
                 exec(check, {})

@@ -1,117 +1,51 @@
-# Screenpeek Web v3
+# Screenpeek Web
 
-A browser-based, read-only viewer for authorized snapshots of a family laptop.
-No macOS or Windows client, SSH connection, cloud service, remote input, or
-screenshot archive is required.
+Open a browser, sign in and request a snapshot of the active local KDE Wayland
+desktop. Screenpeek provides no remote input, audio or screenshot archive.
 
-## Support and limitations
+**Plain HTTP carries the password, session cookie and images unencrypted.**
+Anyone able to read that traffic can reuse the credentials. Use a dedicated
+password, restrict the firewall to trusted viewing devices and never forward
+the port to the internet. No domain, certificate or browser trust setup is
+needed.
 
-This initial backend targets CachyOS, KDE Plasma on Wayland, and the existing
-Intel Iris Xe laptop. It uses the KDE ScreenCast portal, PipeWire, and GStreamer
-JPEG encoding (not Intel hardware video encoding). Only the selected desktop
-account on the active, unlocked local seat is eligible. The desktop user must
-authorize screen sharing and can revoke that permission; the capture program
-retains the portal indicator and posts a notification on each capture. The
-service never requests access to the login/lock screen or injects input.
+## Install on CachyOS
 
-## Installation
+Review the source and run in an interactive terminal on the laptop.
 
-Review the source before running the installer with administrative privileges.
-Extract this release, or place its contents at the root of your own GitHub
-repository. On the CachyOS laptop, over an ordinary interactive SSH session:
-
-    cd screenpeek-web-v3
     sudo bash install.sh
 
-For a Git repository:
+Choose the laptop's LAN IPv4 address, port (default 18443), a unique password
+(at least 16 characters) and optionally a trusted UFW source. Open the printed
+address, for example `http://10.0.0.123:18443/`. Use the laptop's actual IP.
 
-    git clone https://github.com/YOUR-ACCOUNT/screenpeek.git
-    cd screenpeek
-    sudo bash install.sh
+The installer uses pacman, creates a non-root screenpeekd account and installs
+a systemd service. The only sudo grant is for the root-owned
+`/usr/local/bin/screenpeek-capture` with no arguments. It obtains the active
+seat0 session from logind, switches groups and UID, then starts the capture
+backend as that desktop user. Neither the browser nor the configuration
+selects an account. The backend checks for an active, local, unlocked Wayland
+user session before requesting access and around frame acquisition.
 
-Use pacman-managed dependencies. No Python virtualenv or Homebrew is required
-on the laptop. The installer will prompt for:
+## Sharing
 
-- Installation of required system packages.
-- The desktop account (default: ulocal). It must be an existing non-root user.
-- The laptop's private IPv4 address (reserve it in DHCP if appropriate).
-- HTTPS port (default: 18443).
-- A password (minimum 16 characters) and confirmation. It is not echoed or
-  placed in command arguments; a salted scrypt verifier is stored.
-- A trusted PEM certificate and private key, or generation of a local
-  self-signed certificate for the IP address and chosen hostname.
-- A trusted client address or network for the UFW rule.
+On the first request, the person at the laptop approves sharing and selects
+the display in KDE. Denying the prompt returns no screenshot. KDE may offer
+one-time or persistent access. Each user's restore token stays under their
+own state directory. A successful one-time grant works for that request.
+KDE can ask again after account changes, revocation or expiry. Screenpeek
+posts a notification and keeps the portal sharing indicator intact.
 
-The installer starts and enables screenpeekd through systemd. It creates a
-dedicated non-root daemon account and narrowly scoped sudo permission for the
-capture wrapper as the chosen desktop user. Existing Web v3 configuration and TLS files are retained. Check older
-installations separately before attempting migration. Confirm the replacement
-list, including any standalone CLI, and verify the displayed certificate names.
-The installer stages the code, checks the TLS pair and password verifier, and
-backs up managed files under a root-only /var/backups/screenpeek.* directory.
-After starting the service it checks the HTTPS login page against the staged
-certificate. You must still verify browser trust and the chosen hostname.
+The desktop user can revoke access in KDE. Running `screenpeek forget` as
+that user removes the local restore token. A later request can prompt again.
+Optional `screenpeek enroll` requests persistent approval locally.
 
-On a deployment error the installer attempts to restore the previous files
-and service state. Package changes, the service account and UFW changes remain.
-Review UFW separately. A power loss or forced termination may require manual
-recovery. Stop the service, inspect the backup's state and mirrored paths,
-restore prior files with ownership and modes, remove only newly installed files,
-reload systemd and restore the recorded enablement and running state. Check the
-listener and logs before retrying. Protect backups as private keys and remove
-obsolete copies after acceptance.
-
-If pacman reports missing packages due to stale mirrors/databases, complete a
-normal CachyOS full update first, rather than doing a partial upgrade.
-
-### Desktop authorization
-
-If the existing desktop enrollment is still valid, reuse it. Otherwise, in a
-terminal on the active Plasma desktop as the chosen user (not as root):
-
-    /usr/local/bin/screenpeek enroll
-
-Select the laptop display and authorize sharing. Capture is not possible if the
-portal denies or revokes permission. If KDE requires renewed authorization, its
-dialog remains intact. To forget the saved token as the desktop user:
-
-    /usr/local/bin/screenpeek forget
-
-### HTTPS and access
-
-Use a certificate trusted by the viewing computer. Prefer an existing trusted
-certificate covering a local DNS name (e.g. a DNS-01 issued certificate for a
-domain you control, resolved locally). Provide the full-chain PEM and its
-matching private key to the installer. The copies in /etc/screenpeek must be
-updated when the certificate is renewed; restart the service afterward.
-
-For local self-signed certificates, establish trust on the parent computer
-out-of-band according to its OS/browser policy, checking the installer-printed
-SHA-256 fingerprint. Do not ignore certificate warnings. If the browser
-cannot trust the local certificate, use a trusted certificate instead.
-
-Open the matching hostname or IP in a standard browser:
-
-    https://10.0.0.123:18443/
-
-Replace the example IP with the laptop's actual address. Restrict the port to
-trusted devices using UFW or the equivalent firewall. Do not forward the port
-through your Internet router or expose the web service publicly.
-
-### Using the viewer
-
-Enter the configured password and click Sign in & view. The first screenshot is
-requested immediately. Afterward, Refresh takes a new snapshot. Auto-refresh
-is optional: off, 30 seconds, 1 minute, 2 minutes or 5 minutes. It defaults to off
-and stops making new requests when the browser tab is hidden. A failed refresh
-preserves the last successful image with its receipt timestamp and an error
-message. Sign out clears the browser's displayed image and ends the session.
-
-The daemon uses HTTPS only, in-memory random session tokens, secure HttpOnly
-same-site cookies, an idle timeout of 20 minutes and absolute timeout of 2 hours.
-Screenshots are not saved to disk by Screenpeek. Responses use no-store; the
-browser still receives sensitive image data, so use a trusted viewing computer.
-Do not share the viewer password with other users.
+Sign-in requests the first screenshot. Refresh requests another. Auto-refresh
+defaults off, pauses when hidden and switches off on authorization failure
+or timeout. If sign-in finishes in a hidden tab, click Refresh when returning.
+A failed refresh marks the prior image stale. Sign out clears the current tab.
+Other tabs can retain their last image until the next request. Sessions expire
+after 20 idle minutes or two hours total. Responses use no-store.
 
 ## Operations
 
@@ -120,51 +54,38 @@ Do not share the viewer password with other users.
     sudo systemctl restart screenpeekd
     sudo systemctl disable --now screenpeekd
 
-Configuration: /etc/screenpeek/control.json (contains a password verifier,
-bind address, port and selected capture account). The installer preserves this
-on upgrade. To change the password, stop the service, back up the configuration
-in a root-only directory, remove the original configuration, then run the
-installer again using the original bind address, port and account. Existing
-TLS files are preserved. Do not keep unnecessary copies of password verifiers.
+The installer preserves HTTP settings in /etc/screenpeek/control.json.
+Migration from HTTPS retains the address and port, requests a new password,
+removes the account selection and leaves old certificate files untouched.
+Review the changed sudo grant before migration. To rotate the password,
+stop the service, move control.json to root-only storage and rerun setup.
 
-To uninstall the web service without changing desktop enrollment:
+Before replacing managed files the installer saves them in a root-only
+/var/backups/screenpeek.* directory. It checks the HTTP login page after
+startup and attempts to restore files and service state on deployment failure.
+Package, account and UFW changes remain. For interrupted installs inspect
+the backup's state and mirrored paths, stop the service, restore previous
+files and permissions, reload systemd and restore prior service state.
+Protect and retire backups containing password verifiers.
 
-    sudo systemctl disable --now screenpeekd
+To uninstall the service while retaining the standalone CLI and enrollment,
+disable and stop it first, then remove the unit and sudo rule.
+
     sudo rm /etc/systemd/system/screenpeekd.service /etc/sudoers.d/screenpeekd
     sudo systemctl daemon-reload
-    sudo rm -r /opt/screenpeekd
 
-Review and remove the Screenpeek-specific UFW rule separately. Remove
-/etc/screenpeek (including the TLS key) if no further use is intended. The
-capture CLI and enrollment are intentionally left in place, since they may
-also be used independently.
+Review /opt/screenpeekd, /etc/screenpeek, the helper, backups, service
+account and UFW rule separately before removing any remaining files.
 
-## Architecture and future backends
+## Development checks
 
-- screenpeekd.py: HTTPS listener, authentication, session management and API.
-- web_ui.py: browser assets, no external JavaScript dependencies.
-- screenpeek-capture: fixed local adapter invocation, run as the selected user.
-- screenpeek.py: existing KDE/Wayland portal backend.
-- install.sh and screenpeekd.service: platform-specific deployment.
-
-The web server consumes only a JPEG byte stream or a capture error from the
-adapter. Additional authorized capture backends can implement that contract,
-with their own environment checks, installation dependencies, and permissions.
-The HTTP API need not change. Multiple desktop accounts and automatic platform
-selection are not yet implemented.
-
-## Tests
-
-    python test_protocol.py
-    python -m unittest -v test_m1 test_install test_viewer
+    python3 test_protocol.py
+    python3 -m unittest -v
+    python3 -m py_compile screenpeek.py screenpeekd.py web_ui.py screenpeek-capture
     bash -n install.sh
-    sh -n screenpeek-capture
 
-The installer tests use temporary files, simulated system commands, and an
-isolated TLS socket pair. The TLS test requires OpenSSL. The viewer test uses
-Node.js or macOS JavaScriptCore with a simulated DOM. Check for skipped tests.
-
-Application tests use synthetic screenshot bytes, not a real display. They
-check authentication, session handling, cross-origin checks, logout and rate
-limiting. The full install and KDE capture should be verified on the target
-laptop. The release is a LAN prototype, not an audited Internet-facing server.
+The offline tests use simulated identities, portals and images. The viewer
+test requires Node or macOS JavaScriptCore. For an optional loopback browser
+test with Chrome, Playwright and Uvicorn installed, run `python3 browser_smoke.py`.
+See M2-checklist.md for live acceptance. M1-review.md describes the earlier
+HTTPS baseline.

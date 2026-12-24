@@ -19,8 +19,6 @@ import time
 from web_ui import LOGIN, VIEWER, STYLE, LOGIN_JS, VIEWER_JS
 
 CONFIG = Path("/etc/screenpeek/control.json")
-CERT = "/etc/screenpeek/server.crt"
-KEY = "/etc/screenpeek/server.key"
 CAPTURE = ["/usr/bin/sudo", "-n", "-H", "/usr/local/bin/screenpeek-capture"]
 MAX_JPEG = 20 * 1024 * 1024
 LOG = logging.getLogger("screenpeek")
@@ -43,7 +41,7 @@ def init_config(path, bind, port):
         raise SystemExit("Use an explicit LAN address or loopback, not a wildcard.")
     if not 1 <= port <= 65535:
         raise SystemExit("Invalid port.")
-    data = {"bind": bind, "port": port, "password": make_password()}
+    data = {"transport": "http", "bind": bind, "port": port, "password": make_password()}
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "w") as f:
         json.dump(data, f, indent=2)
@@ -123,7 +121,7 @@ def capture_image():
         return 502, b"Invalid screenshot"
     return 200, data
 
-COOKIE = "__Host-screenpeek"
+COOKIE = "screenpeek_session"
 IDLE_SECONDS = 20 * 60
 SESSION_SECONDS = 2 * 60 * 60
 MAX_SESSIONS = 8
@@ -174,11 +172,11 @@ class App:
 
     @staticmethod
     def new_cookie(token):
-        return (b"set-cookie", f"{COOKIE}={token}; Path=/; Secure; HttpOnly; SameSite=Strict".encode())
+        return (b"set-cookie", f"{COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict".encode())
 
     @staticmethod
     def expired_cookie():
-        return (b"set-cookie", f"{COOKIE}=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0".encode())
+        return (b"set-cookie", f"{COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0".encode())
 
     @staticmethod
     def same_origin(headers):
@@ -186,7 +184,7 @@ class App:
         if [v for k,v in headers if k == b"x-screenpeek-request"] != [b"1"]: return False
         origins = [v for k,v in headers if k == b"origin"]
         hosts = [v for k,v in headers if k == b"host"]
-        if origins and (len(origins) != 1 or len(hosts) != 1 or origins[0] != b"https://" + hosts[0]):
+        if origins and (len(origins) != 1 or len(hosts) != 1 or origins[0] != b"http://" + hosts[0]):
             return False
         if any(v not in (b"same-origin", b"none") for k,v in headers if k == b"sec-fetch-site"):
             return False
@@ -230,8 +228,8 @@ class App:
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http": return
-        if scope.get("scheme") != "https":
-            return await self.reply(send, 400, b"HTTPS required")
+        if scope.get("scheme") != "http":
+            return await self.reply(send, 400, b"HTTP required")
         path, method, h = scope["path"], scope["method"], scope["headers"]
         if scope.get("query_string"):
             return await self.reply(send, 404, b"Not found")
@@ -283,14 +281,14 @@ def main():
     if os.geteuid() == 0:
         raise SystemExit("Run daemon as the dedicated non-root service account.")
     cfg = json.loads(args.config.read_text())
+    if cfg.get("transport") != "http":
+        raise SystemExit("Run the installer to set a dedicated password for plain HTTP.")
     address = ipaddress.ip_address(cfg["bind"])
     if address.is_unspecified or address.is_multicast:
         raise SystemExit("Wildcard or multicast bind not allowed.")
     logging.basicConfig(level=logging.INFO)
     import uvicorn
-    import ssl
     uvicorn.run(App(cfg["password"]), host=cfg["bind"], port=int(cfg["port"]),
-        ssl_certfile=CERT, ssl_keyfile=KEY, ssl_version=ssl.PROTOCOL_TLS_SERVER,
         proxy_headers=False, access_log=False, server_header=False,
         limit_concurrency=8, timeout_keep_alive=3, lifespan="off", ws="none")
 

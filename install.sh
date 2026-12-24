@@ -11,10 +11,8 @@ echo 'The capture backend retains local screen-sharing permission and revocation
 pacman -Q plasma-workspace xdg-desktop-portal-kde >/dev/null || { echo 'KDE Plasma and its portal are required.' >&2; exit 1; }
 umask 077
 cfg=/etc/screenpeek/control.json
-cert=/etc/screenpeek/server.crt
-key=/etc/screenpeek/server.key
 unit=screenpeekd.service
-files=("$cfg" "$cert" "$key" /opt/screenpeekd/{screenpeekd,web_ui}.py
+files=("$cfg" /opt/screenpeekd/{screenpeekd,web_ui}.py
        /usr/local/bin/{screenpeek,screenpeek-capture}
        /etc/sudoers.d/screenpeekd "/etc/systemd/system/$unit")
 exec 9>/run/screenpeek-install.lock
@@ -22,6 +20,8 @@ flock -n 9 || { echo 'Another installation is running.' >&2; exit 1; }
 for dir in /etc/screenpeek /opt/screenpeekd; do
     [[ ! -L $dir && ( ! -e $dir || -d $dir ) ]] || exit 1
 done
+echo 'Plain HTTP exposes the password, session cookie and screenshots on the network.'
+echo 'Use a unique Screenpeek password and restrict access to trusted devices.'
 echo 'The fixed sudo helper selects the active seat0 account and drops privileges before capture.'
 echo 'Each desktop user approves sharing in KDE. No account is pinned.'
 existing=false
@@ -30,21 +30,21 @@ for file in "${files[@]}"; do
     if [[ -e $file ]]; then echo "Existing file: $file"; existing=true; fi
 done
 if $existing; then
-    echo 'Preserving existing configuration and TLS identity. Code, unit and helper policy will be replaced.'
+    echo 'Code, unit and helper policy will be replaced. Existing TLS files will be left alone.'
     read -r -p 'Proceed with upgrade? [y/N] ' yn
     [[ $yn == [yY] ]] || exit 1
 fi
 read -r -p 'Install required system packages with pacman? [y/N] ' yn
 [[ $yn == [yY] ]] || exit 1
-pacman -S --needed python uvicorn python-gobject pipewire gst-plugin-pipewire gst-plugins-good gstreamer openssl sudo
+pacman -S --needed python uvicorn python-gobject pipewire gst-plugin-pipewire gst-plugins-good gstreamer sudo
 /usr/bin/python -I -c 'import gi; gi.require_version("Gst","1.0"); from gi.repository import Gst; import uvicorn'
 if [[ -e $cfg ]]; then
-    mapfile -t values < <(/usr/bin/python -c 'import json; c=json.load(open("/etc/screenpeek/control.json")); print(c["bind"]);print(c["port"])')
+    mapfile -t values < <(/usr/bin/python -c 'import json; c=json.load(open("/etc/screenpeek/control.json")); print(c["bind"]);print(c["port"]);print(c.get("transport","legacy"))')
     bind=${values[0]}; port=${values[1]}
 else
     ip -4 -br address
     read -r -p 'Laptop LAN IPv4 address to bind: ' bind
-    read -r -p 'HTTPS port [18443]: ' port
+    read -r -p 'HTTP port [18443]: ' port
     port=${port:-18443}
 fi
 /usr/bin/python - "$bind" "$port" <<'PYSET'
@@ -64,52 +64,24 @@ trap 'rm -rf -- "$stage"' EXIT
 install -m 0600 screenpeekd.py web_ui.py screenpeek.py screenpeek-capture screenpeekd.service "$stage/"
 /usr/bin/python -I -m py_compile "$stage/"*.py
 /usr/bin/python -I -m py_compile "$stage/screenpeek-capture"
-if [[ -e $cfg ]]; then
+if [[ -e $cfg && ${values[2]:-} == http ]]; then
     cp "$cfg" "$stage/control.json"
 else
+    echo 'Set a new password used only for Screenpeek HTTP. Existing HTTPS passwords will not be carried over.'
     /usr/bin/python "$stage/screenpeekd.py" --init --bind "$bind" --port "$port"
 fi
-if [[ -e $cert || -e $key ]]; then
-    [[ -f $cert && -f $key ]] || { echo 'Incomplete TLS pair. Restore both files first.'; exit 1; }
-    cp "$cert" "$key" "$stage/"
-else
-    read -r -p 'Path to existing trusted TLS full-chain PEM (blank to generate local certificate): ' provided_cert
-    if [[ -n $provided_cert ]]; then
-        read -r -p 'Path to its private key (PEM): ' provided_key
-        [[ -f $provided_cert && -f $provided_key ]] || exit 1
-        install -m 0600 -- "$provided_cert" "$stage/server.crt"
-        install -m 0600 -- "$provided_key" "$stage/server.key"
-    else
-        read -r -p "DNS hostname for certificate [$(hostname -s)]: " host
-        host=${host:-$(hostname -s)}
-        [[ $host =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]] || exit 1
-        umask 077
-        openssl req -x509 -newkey rsa:3072 -noenc -days 365 \
-          -keyout "$stage/server.key" -out "$stage/server.crt" -subj "/CN=$host" \
-          -addext "subjectAltName=DNS:$host,IP:$bind" \
-          -addext 'basicConstraints=critical,CA:FALSE' \
-          -addext 'extendedKeyUsage=serverAuth'
-        echo 'Local certificate created. Browser trust must be established out of band.'
-        echo 'Do not bypass browser certificate warnings.'
-    fi
-fi
-openssl x509 -in "$stage/server.crt" -checkend 0 -noout
-/usr/bin/python -I - "$stage" <<'PYTLS'
-import json, ssl, sys
+/usr/bin/python -I - "$stage" <<'PYCONFIG'
+import json, sys
 from pathlib import Path
 stage = Path(sys.argv[1])
 record = json.loads((stage / "control.json").read_text())["password"]
 if len(bytes.fromhex(record["salt"])) != 16 or len(bytes.fromhex(record["hash"])) != 32:
     raise SystemExit("Invalid password verifier")
-ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER).load_cert_chain(
-    stage / "server.crt", stage / "server.key", password=b"")
-PYTLS
+PYCONFIG
 printf 'screenpeekd ALL=(root) NOPASSWD: /usr/local/bin/screenpeek-capture ""\n' > "$stage/screenpeekd"
 chmod 440 "$stage/screenpeekd"
 visudo -cf "$stage/screenpeekd"
 visudo -c
-openssl x509 -in "$stage/server.crt" -noout -fingerprint -sha256 -ext subjectAltName
-echo "Check the certificate name against the intended URL before continuing."
 net=
 if command -v ufw >/dev/null && LC_ALL=C ufw status | grep -q '^Status: active'; then
     echo 'UFW is active. Restrict access to a trusted workstation or LAN.'
@@ -132,7 +104,7 @@ state=$(systemctl is-enabled "$unit" 2>/dev/null || true)
 case "$state" in enabled|disabled|not-found|"") ;; *) echo "Unexpected service state: $state"; exit 1;; esac
 running=false
 if systemctl is-active --quiet "$unit"; then running=true; fi
-read -r -p 'Deploy files and enable the HTTPS service now? [y/N] ' yn
+read -r -p 'Deploy files and enable the HTTP service now? [y/N] ' yn
 [[ $yn == [yY] ]] || exit 1
 mkdir -p /var/backups
 backup=$(mktemp -d /var/backups/screenpeek.XXXXXXXX)
@@ -178,7 +150,7 @@ rollback() {
 }
 
 if [[ -n $net ]]; then
-    ufw allow from "$net" to "$bind" port "$port" proto tcp comment 'Screenpeek HTTPS'
+    ufw allow from "$net" to "$bind" port "$port" proto tcp comment 'Screenpeek HTTP'
     echo 'Firewall changes are retained even if deployment fails. Review UFW separately.'
 fi
 trap rollback EXIT
@@ -190,34 +162,18 @@ install -d -o root -g root -m 0755 /opt/screenpeekd
 install -o root -g root -m 0644 "$stage/screenpeekd.py" "$stage/web_ui.py" /opt/screenpeekd/
 install -o root -g root -m 0755 "$stage/screenpeek.py" /usr/local/bin/screenpeek
 install -o root -g root -m 0755 "$stage/screenpeek-capture" /usr/local/bin/screenpeek-capture
-for file in "$cfg" "$cert" "$key"; do
-    if [[ ! -e $file ]]; then install -o root -g screenpeekd -m 0640 "$stage/${file##*/}" "$file"; fi
-    chown root:screenpeekd "$file"
-    chmod 640 "$file"
-done
+install -o root -g screenpeekd -m 0640 "$stage/control.json" "$cfg"
 install -o root -g root -m 0440 "$stage/screenpeekd" /etc/sudoers.d/screenpeekd
 visudo -c
 install -o root -g root -m 0644 "$stage/screenpeekd.service" "/etc/systemd/system/$unit"
 systemctl daemon-reload
 systemctl enable --now "$unit"
-/usr/bin/python -I - "$bind" "$port" "$stage/server.crt" <<'PYREADY'
-import http.client, ssl, sys, time
-host, port, cert = sys.argv[1:]
-from pathlib import Path
-pem = Path(cert).read_text()
-begin, end = "-----BEGIN CERTIFICATE-----", "-----END CERTIFICATE-----"
-expected = ssl.PEM_cert_to_DER_cert(begin + pem.split(begin, 1)[1].split(end, 1)[0] + end)
-# Pin the exact staged leaf for this local readiness check, including DNS-only certificates.
-ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-ctx.check_hostname = False
-ctx.load_verify_locations(cadata=expected)
-ctx.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN
+/usr/bin/python -I - "$bind" "$port" <<'PYREADY'
+import http.client, sys, time
+host, port = sys.argv[1:]
 for attempt in range(10):
-    conn = http.client.HTTPSConnection(host, int(port), context=ctx, timeout=1)
+    conn = http.client.HTTPConnection(host, int(port), timeout=1)
     try:
-        conn.connect()
-        if conn.sock.getpeercert(binary_form=True) != expected:
-            raise SystemExit("Unexpected TLS identity")
         conn.request("GET", "/")
         response = conn.getresponse()
         if response.status == 200 and b'id="login"' in response.read(65536):
@@ -228,9 +184,9 @@ for attempt in range(10):
         conn.close()
     time.sleep(0.5)
 else:
-    raise SystemExit("HTTPS login page failed readiness check")
+    raise SystemExit("HTTP login page failed readiness check")
 PYREADY
 systemctl is-active "$unit"
 trap - EXIT INT TERM
 rm -rf -- "$stage"
-echo "Open https://$bind:$port/ or the matching certificate DNS name in a trusted browser."
+echo "Open http://$bind:$port/ in a trusted browser. Approve sharing locally in KDE when prompted."
