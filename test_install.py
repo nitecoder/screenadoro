@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import settings
 
-SCRIPT = Path(__file__).with_name("install.sh").read_text()
+INSTALL = Path(__file__).with_name("install.sh")
 
 
 class Installer(unittest.TestCase):
@@ -109,22 +109,16 @@ install_missing_packages
                     self.assertIn("full CachyOS update", result.stderr)
 
     def test_rollback_restores_previous_files_and_service(self):
-        rollback = SCRIPT[
-            SCRIPT.index("rollback() {") : SCRIPT.index(
-                "\ndeploy() {", SCRIPT.index("rollback() {")
-            )
-        ]
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            # Substitute only temporary paths and simulate all privileged commands.
-            rollback = rollback.replace("/etc/", "$root/etc/").replace("/opt/", "$root/opt/")
-            rollback = rollback.replace("cp -a --remove-destination", "cp -p")
             result = subprocess.run(
                 [
                     "bash",
                     "-c",
                     """
-set -eu
+source "$2"
+# BSD cp lacks GNU --remove-destination. Only touch the disposable fixture.
+cp() { command cp -p "$3" "$4"; }
 root=$1
 config_dir=$root/etc/screenpeek
 app_dir=$root/opt/screenpeekd
@@ -140,14 +134,13 @@ echo original > "$backup$root/old"
 echo changed > old
 echo added > new
 systemctl() { echo "$*" >> calls; }
-"""
-                    + rollback
-                    + """
+
 trap rollback EXIT
 exit 17
 """,
                     "test",
                     tmp,
+                    str(INSTALL),
                 ],
                 check=False,
                 capture_output=True,
@@ -167,6 +160,35 @@ exit 17
                     "start screenpeekd.service",
                 ],
             )
+
+    def test_history_key_retained_across_upgrades(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            def prepare(folder, source):
+                stage = root / folder
+                stage.mkdir()
+                return subprocess.run(
+                    [
+                        "bash",
+                        "-c",
+                        'source "$1"; stage=$2 config_dir=$3 app_dir=$2; prepare_history_key',
+                        "test",
+                        str(INSTALL),
+                        str(stage),
+                        str(root / source),
+                    ],
+                    capture_output=True,
+                    check=False,
+                )
+
+            self.assertEqual(prepare("first", "absent").returncode, 0)
+            self.assertEqual(prepare("second", "first").returncode, 0)
+            original = (root / "first/timeline.key").read_bytes()
+            self.assertEqual(len(original), 32)
+            self.assertEqual((root / "second/timeline.key").read_bytes(), original)
+            (root / "second/timeline.key").write_bytes(b"damaged")
+            self.assertNotEqual(prepare("third", "second").returncode, 0)
 
     def test_fresh_setup_prompts_only_for_port_and_password(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -190,7 +212,7 @@ exit 17
                 "bind": "127.0.0.1",
                 "port": 18443,
             }
-            source.write_text(json.dumps(dict(config, capture_user="former", transport="http")))
+            source.write_text(json.dumps(config))
             with patch("builtins.print"):
                 settings.prepare(source, staged)
             self.assertEqual(settings.load_config(staged), config)

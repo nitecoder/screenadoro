@@ -13,6 +13,9 @@ RestartSec=3
 UMask=0077
 ProtectSystem=full
 PrivateTmp=yes
+ProtectKernelTunables=yes
+ReadOnlyPaths=/opt/screenpeekd
+ProtectControlGroups=yes
 # sudo must be able to execute the narrowly authorized active-session helper.
 
 [Install]

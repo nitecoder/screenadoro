@@ -5,12 +5,15 @@ set -euo pipefail
 unit=screenpeekd.service
 config_dir=/etc/screenpeek
 app_dir=/opt/screenpeekd
+web_files=(login.html viewer.html style.css login.js viewer.js history.js timeline.js)
 files=(
-    "$config_dir"/{control.json,server.crt,server.key}
+    "$config_dir"/{control.json,server.crt,server.key,timeline.key}
     "$app_dir"/{screenpeekd,settings,web_ui}.py "$app_dir/timeline.js"
     /usr/local/bin/{screenpeek,screenpeek-capture}
     /etc/sudoers.d/screenpeekd "/etc/systemd/system/$unit"
 )
+
+for asset in "${web_files[@]}"; do files+=("$app_dir/web/$asset"); done
 
 die() { echo "$*" >&2; exit 1; }
 
@@ -49,8 +52,12 @@ preflight() {
     exec 9>/run/screenpeek-install.lock
     flock -n 9 || die 'Another installation is running.'
 
-    for dir in "$config_dir" "$app_dir"; do
+    for dir in "$config_dir" "$app_dir" "$app_dir/web"; do
         [[ ! -L $dir && ( ! -e $dir || -d $dir ) ]] || die "Unsafe path $dir"
+        if [[ -d $dir ]]; then
+            [[ $(stat -c %u "$dir") == 0 ]] && (( (8#$(stat -c %a "$dir") & 0022) == 0 )) ||
+                die "Expected a root-owned directory without group or other write access: $dir"
+        fi
     done
     for file in "${files[@]}"; do
         [[ ! -L $file && ( ! -e $file || -f $file ) ]] || die "Unsafe path $file"
@@ -100,7 +107,25 @@ PY
         nologin=$(command -v nologin) || die 'Missing nologin.'
         useradd --system --user-group --no-create-home --shell "$nologin" screenpeekd
     fi
-    [[ $(id -u screenpeekd) != 0 && $(id -gn screenpeekd) == screenpeekd ]] || die 'Invalid service account.'
+    check_account
+}
+
+check_account() {
+    /usr/bin/python -I - <<'PY'
+import grp, os, pwd
+user = pwd.getpwnam("screenpeekd")
+group = grp.getgrnam("screenpeekd")
+if not (
+    0 < user.pw_uid < 1000
+    and user.pw_shell in ("/usr/bin/nologin", "/usr/sbin/nologin", "/sbin/nologin", "/bin/false", "/usr/bin/false")
+    and user.pw_gid == group.gr_gid != 0
+    and set(os.getgrouplist(user.pw_name, user.pw_gid)) == {user.pw_gid}
+    and set(group.gr_mem) <= {user.pw_name}
+    and not any(p.pw_name != user.pw_name and
+                (p.pw_gid == user.pw_gid or p.pw_uid == user.pw_uid) for p in pwd.getpwall())
+):
+    raise SystemExit("Expected an isolated screenpeekd system account, private group and disabled login.")
+PY
 }
 
 prepare_tls() {
@@ -124,36 +149,33 @@ context.load_cert_chain(sys.argv[1], sys.argv[2], password=b"")
 PY
 }
 
+prepare_history_key() {
+    if [[ -f $config_dir/timeline.key ]]; then
+        cp "$config_dir/timeline.key" "$stage/"
+    elif [[ -f $app_dir/web/history.js ]]; then
+        die 'Restore the missing timeline.key before upgrading to keep access to saved history.'
+    else
+        openssl rand -out "$stage/timeline.key" 32
+    fi
+    [[ $(wc -c < "$stage/timeline.key") -eq 32 ]] || die 'Restore the damaged timeline key before upgrading.'
+}
+
 prepare_files() {
     local address
-    install -m 0600 screenpeekd.py settings.py web_ui.py timeline.js screenpeek.py screenpeek-capture "$unit" "$stage/"
+    mkdir "$stage/web"
+    install -m 0600 "${web_files[@]/#/web/}" "$stage/web/"
+    install -m 0600 firewall.py screenpeekd.py settings.py screenpeek.py screenpeek-capture "$unit" "$stage/"
     /usr/bin/python -I -m py_compile "$stage/"*.py "$stage/screenpeek-capture"
     address=$(/usr/bin/python "$stage/settings.py")
     read -r bind port <<< "$address"
     host=$(uname -n)
     host=${host%%.*}
     prepare_tls
+    prepare_history_key
 
     printf 'screenpeekd ALL=(root) NOPASSWD: /usr/local/bin/screenpeek-capture "", /usr/local/bin/screenpeek-capture message\n' > "$stage/screenpeekd"
     chmod 440 "$stage/screenpeekd"
     quiet_check visudo -cf "$stage/screenpeekd"
-}
-
-choose_firewall() {
-    net=
-    if command -v ufw >/dev/null && LC_ALL=C ufw status | grep -q '^Status: active'; then
-        read -r -p 'Trusted source IP/CIDR (blank leaves UFW unchanged): ' net
-        if [[ -n $net ]]; then
-            /usr/bin/python -I - "$net" <<'PY'
-import ipaddress, sys
-network = ipaddress.IPv4Network(sys.argv[1], strict=False)
-if not network.is_private or network.prefixlen < 16:
-    raise SystemExit("Use a specific private IPv4 subnet or workstation IP.")
-PY
-        fi
-    else
-        confirm 'UFW inactive. Is an equivalent trusted LAN firewall in place?'
-    fi
 }
 
 save_installation() {
@@ -172,7 +194,7 @@ save_installation() {
     for file in "${files[@]}"; do
         if [[ -e $file ]]; then cp -a --parents "$file" "$backup/"; fi
     done
-    for dir in "$config_dir" "$app_dir"; do
+    for dir in "$config_dir" "$app_dir" "$app_dir/web"; do
         if [[ -d $dir ]]; then stat -c '%u %g %a' "$dir" > "$backup/${dir##*/}.mode"; fi
     done
 }
@@ -182,6 +204,9 @@ rollback() {
     trap - EXIT INT TERM
     set +e
     echo "Deployment failed. Restoring files from $backup" >&2
+    if [[ -f $stage/firewall.started ]]; then
+        /usr/bin/python -I "$stage/firewall.py" rollback || failed=1
+    fi
     systemctl stop "$unit" 2>/dev/null || echo "Check service state" >&2
     if [[ $state != enabled && -f /etc/systemd/system/$unit ]]; then
         systemctl disable "$unit" || failed=1
@@ -193,7 +218,7 @@ rollback() {
             rm -f -- "$file" || failed=1
         fi
     done
-    for dir in "$config_dir" "$app_dir"; do
+    for dir in "$config_dir" "$app_dir/web" "$app_dir"; do
         if [[ -f $backup/${dir##*/}.mode ]]; then
             read -r owner group mode < "$backup/${dir##*/}.mode"
             chown "$owner:$group" "$dir" && chmod "$mode" "$dir" || failed=1
@@ -213,12 +238,6 @@ rollback() {
 }
 
 deploy() {
-    local destination=$bind
-    if [[ $bind == 0.0.0.0 ]]; then destination=any; fi
-    if [[ -n $net ]]; then
-        ufw allow from "$net" to "$destination" port "$port" proto tcp comment 'Screenpeek HTTPS'
-        echo 'Firewall changes are retained even if deployment fails. Review UFW separately.'
-    fi
     trap rollback EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM
@@ -226,8 +245,12 @@ deploy() {
 
     install -d -o root -g screenpeekd -m 0750 "$config_dir"
     install -d -o root -g root -m 0755 "$app_dir"
-    install -o root -g screenpeekd -m 0640 "$stage"/{control.json,server.crt,server.key} "$config_dir/"
-    install -o root -g root -m 0644 "$stage"/{screenpeekd,settings,web_ui}.py "$stage/timeline.js" "$app_dir/"
+    install -o root -g screenpeekd -m 0640 "$stage"/{control.json,server.crt,server.key,timeline.key} "$config_dir/"
+    install -o root -g root -m 0644 "$stage"/{screenpeekd,settings}.py "$app_dir/"
+    install -d -o root -g root -m 0755 "$app_dir/web"
+    install -o root -g root -m 0644 "$stage"/web/* "$app_dir/web/"
+    # Both files from the embedded UI were included in the recovery copy.
+    rm -f -- "$app_dir/web_ui.py" "$app_dir/timeline.js"
     install -o root -g root -m 0755 "$stage/screenpeek.py" /usr/local/bin/screenpeek
     install -o root -g root -m 0755 "$stage/screenpeek-capture" /usr/local/bin/screenpeek-capture
     install -o root -g root -m 0440 "$stage/screenpeekd" /etc/sudoers.d/screenpeekd
@@ -267,11 +290,12 @@ main() {
     else
         echo "Keeping the existing listener on $bind."
     fi
-    choose_firewall
+    /usr/bin/python -I "$stage/firewall.py" plan "$bind" "$port"
     confirm "Deploy Screenpeek at https://$host:$port/ and enable the service?"
     save_installation
     deploy
     check_service
+    /usr/bin/python -I "$stage/firewall.py" apply
     trap - INT TERM
     trap 'rm -rf -- "$stage"' EXIT
     echo "Screenpeek is running at https://$host:$port/"

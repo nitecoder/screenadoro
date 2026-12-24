@@ -30,11 +30,10 @@ normal full CachyOS update before retrying. The installer never launches a
 system upgrade. Keep GStreamer and its plugins at compatible versions.
 
 Choose the HTTPS port (default 18443), a unique password (at least 16
-characters) and optionally a trusted viewing device or network for UFW.
+characters) and review the optional LAN firewall rule below.
 Fresh installations listen on all IPv4 interfaces so a DHCP address change
 does not require reconfiguration. Limit access with a firewall, especially
-when using the laptop away from home. The optional source IP is the viewer's
-address.
+when using the laptop away from home. Use a unique, randomly generated password.
 
 Open the laptop's short hostname, for example `https://cachy:18443/`, or
 `https://cachy.local:18443/` where mDNS works. The certificate does not
@@ -61,6 +60,63 @@ backend as that desktop user. Message text is passed through stdin. Neither the 
 selects an account. The backend checks for an active, local, unlocked Wayland
 user session before requesting access and around frame acquisition.
 
+## LAN firewall and Tailscale
+
+With active UFW, setup detects connected private IPv4 networks on physical
+interfaces. Select an interface if prompted. For example, setup might propose
+
+    ufw allow in on wlan0 from 192.168.1.0/24 to any port 18443 proto tcp comment 'Screenpeek LAN'
+
+Enter **y** to approve, a narrower source IP or subnet to revise the proposal,
+or **Enter** to leave existing rules alone. For example, enter the viewing
+device's address `192.168.1.20` and confirm the revised rule. The source must
+be within the selected LAN, /16 or narrower. Check the network before accepting.
+The same subnet can occur on another Wi-Fi network. The rule survives reboot.
+
+Setup applies the rule only after local HTTPS responds. It asks before replacing
+a previous rule labeled `Screenpeek LAN`. Earlier `Screenpeek HTTPS` rules or
+manually added rules may still allow broader access. Review them separately.
+Setup leaves inactive or absent UFW alone. Skipping the rule does not close
+existing access. With no firewall, the default listener can be widely reachable.
+
+### Verify after installation
+
+On the laptop, adjust the example port if needed.
+
+    ip -4 -brief addr
+    sudo ss -lntp 'sport = :18443'
+    sudo ufw status verbose
+    sudo ufw status numbered
+    sudo ufw show added
+
+Check for active UFW, a deny-incoming default, the intended interface and
+source, and TCP port 18443. Check earlier rules and any broader allows too.
+From an allowed device, open the verified HTTPS hostname. Confirm a device
+outside the allowed range cannot connect. To remove a rule manually, check
+its current number immediately before running `sudo ufw delete NUMBER`.
+Numbers change after deletion.
+
+### Tailscale
+
+The interface-specific rule does not open tailscale0. LAN and Tailscale can
+coexist, but LAN clients can reach Screenpeek independently of tailnet grants.
+For private [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve)
+access only, skip the LAN rule, remove old allows, set `bind` to `127.0.0.1`
+in /etc/screenpeek/control.json and restart screenpeekd. Verify the loopback
+listener with ss. Configure Serve separately with an HTTPS backend, restrict
+tailnet access to approved devices and verify login and capture through the
+proxy. Do not forward the port on the router or use Funnel.
+
+### Login throttling
+
+After two incorrect passwords from one client, retries back off for 2, 4, 8,
+16 and then 30 seconds. A successful login or five minutes without a failed
+check resets that client's penalty. All clients share five initial password
+checks and regain one every two seconds, limiting guesses across many IPs.
+Rejected retries do not extend the delay. Clients behind the same proxy can
+share one penalty. Forwarded client headers are ignored. Sustained heavy
+traffic can still delay legitimate logins. Existing sessions remain usable.
+
 ## Sharing
 
 On the first request, the person at the laptop approves sharing and selects
@@ -76,9 +132,12 @@ Optional `screenpeek enroll` requests persistent approval locally.
 
 Sign-in requests the first screenshot. After that, only **Refresh** requests
 another. If sign-in finishes in a hidden tab, click Refresh when returning.
-A failed refresh marks the prior image stale. Sign out clears the current tab.
-Other tabs can retain their last image until the next request. Sessions expire
-after 20 idle minutes or two hours total. Responses use no-store.
+A failed refresh marks the prior image stale. Signing out clears the viewer
+and signals other tabs on the same origin to sign out. Sessions expire after
+20 idle minutes or two hours total. The viewer checks expiration when it
+becomes visible and when its session is due to expire. These checks and receipt
+polling do not extend the session or request a screenshot. Background tabs may
+be suspended until reopened. Responses use no-store.
 
 ## Timeline and downloads
 
@@ -91,8 +150,24 @@ as a JPEG. Downloads are ordinary files outside the cleanup policy.
 
 The timeline uses IndexedDB in the viewing browser. Use the same browser
 profile, hostname and port each time. The short name and .local name have
-separate histories. Sign-out hides the timeline but leaves local data in the
-profile. Use a trusted profile and let desktop users know images can be kept.
+separate histories. Sign-out preserves the history and pins. Use a trusted
+profile and let desktop users know images can be kept.
+
+The browser encrypts JPEGs, thumbnails and message text with Web Crypto
+(AES-256-GCM) before saving them. Event types, times, pin status and receipt
+identifiers remain visible in local storage. Authenticated tabs receive a
+shared key over HTTPS and hold it in memory. Anyone who can sign in using
+that browser profile can read the saved history. Encryption cannot protect
+a running, unlocked viewer from someone using the same browser.
+
+Close older tabs before upgrading. At the next sign-in on each browser
+origin the viewer converts old records one at a time. Previously saved
+plaintext may remain on disk until conversion completes or in old backups.
+Keep `/etc/screenpeek/timeline.key` in a protected backup. Losing this file
+makes encrypted history unreadable. Keep it across password and certificate
+changes. Exported JPEG and ZIP files are unencrypted.
+
+
 If browser storage is full or unavailable, the viewer warns you and live
 downloads still work.
 
@@ -133,8 +208,7 @@ An existing fixed bind remains fixed. To migrate it, review firewall access,
 back up control.json and set its `bind` to `0.0.0.0` before reinstalling.
 Review any old IP-specific UFW rule separately. If the old certificate
 lacks the .local name, renew it to use that name.
-Older account and transport fields are removed. If you used the HTTP build,
-rotate its password since it previously traveled in cleartext. To rotate,
+To rotate the password,
 stop the service, move control.json into root-only storage and rerun setup.
 
 For renewal, stop the service, move **both** server.crt and server.key to
@@ -145,10 +219,11 @@ before service replacement. Restore the old files if you cancel renewal.
 Before replacing managed files the installer saves them in a root-only
 /var/backups/screenpeek.* directory. It checks the HTTPS login page after
 startup and attempts to restore files and service state on deployment failure.
-Package, account and UFW changes remain. For interrupted installs inspect
+Rollback also attempts to undo this installation’s UFW changes. Packages and
+service account changes remain. For interrupted installs inspect UFW and
 the backup's state and mirrored paths, stop the service, restore previous
 files and permissions, reload systemd and restore prior service state.
-Protect and retire backups containing private keys and password verifiers.
+Protect and retire backups containing TLS and timeline keys and password verifiers.
 
 To uninstall the service while retaining the standalone CLI and enrollment,
 disable and stop it first, then remove the unit and sudo rule.
@@ -171,7 +246,7 @@ screenshots, tests and Git history are excluded.
 
     python3 test_protocol.py
     python3 -m unittest -v
-    python3 -m py_compile settings.py screenpeek.py screenpeekd.py web_ui.py screenpeek-capture
+    python3 -m py_compile settings.py screenpeek.py screenpeekd.py firewall.py screenpeek-capture
     bash -n install.sh
 
 The offline tests require OpenSSL 3 and use simulated identities, portals and images. The viewer

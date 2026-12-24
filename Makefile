@@ -1,8 +1,9 @@
 # The installer runs as root. Ship only the reviewed files from a single commit.
-DIST_FILES := README.md install.sh screenpeekd.service screenpeek-capture \
-              screenpeek.py screenpeekd.py settings.py web_ui.py timeline.js
+DIST_FILES := README.md install.sh firewall.py screenpeekd.service screenpeek-capture \
+              screenpeek.py screenpeekd.py settings.py web/login.html web/viewer.html \
+              web/style.css web/login.js web/viewer.js web/history.js web/timeline.js
 
-.PHONY: dist
+.PHONY: dist clean
 dist:
 	@set -eu; \
 	commit=$$(git rev-parse --verify HEAD); \
@@ -19,4 +20,4 @@ dist:
 	echo "Created dist/$$name.tar.gz"
 
 clean:
-	[ -d dist ] && rm dist/*
+	rm -f dist/screenpeek-*.tar.gz

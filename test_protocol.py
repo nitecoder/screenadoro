@@ -10,7 +10,7 @@ import screenpeekd as d
 
 
 async def call(
-    app, path, method="GET", cookie=None, data=None, scheme="https", origin=None, marker=True
+    app, path, method="GET", cookie=None, data=None, scheme="https", origin=None, marker=True, peer="127.0.0.1"
 ):
     events = []
 
@@ -33,6 +33,7 @@ async def call(
         {
             "type": "http",
             "scheme": scheme,
+            "client": (peer, 12345),
             "path": path,
             "query_string": b"",
             "method": method,
@@ -47,7 +48,7 @@ async def call(
 async def test():
     salt = secrets.token_bytes(16)
     pw = "example test password"
-    app = d.App({"salt": salt.hex(), "hash": d.digest(pw.encode(), salt).hex()})
+    app = d.App({"salt": salt.hex(), "hash": d.digest(pw.encode(), salt).hex()}, secrets.token_bytes(32))
     jpg = b"\xff\xd8synthetic test bytes\xff\xd9"
     with patch.object(d, "capture_image", return_value=(200, jpg)) as cap:
         status, h, body = await call(app, "/")
@@ -94,7 +95,7 @@ async def test():
         cookie = h[b"set-cookie"].split(b";")[0]
         next(iter(app.sessions.values())).last_seen = time.monotonic() - d.IDLE_SECONDS - 1
         assert (await call(app, "/v1/screenshot", "POST", cookie=cookie))[0] == 401
-        for _ in range(4):
+        for _ in range(2):
             assert (await call(app, "/v1/login", "POST", data={"password": "wrong"}))[0] == 401
         assert (await call(app, "/v1/login", "POST", data={"password": pw}))[0] == 429
     print(

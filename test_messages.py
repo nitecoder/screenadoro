@@ -13,7 +13,7 @@ from test_protocol import call
 
 class Messaging(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.app = daemon.App({})
+        self.app = daemon.App({}, bytes(32))
         with patch.object(daemon, "check_password", return_value=True):
             _, headers, _ = await call(self.app, "/v1/login", "POST", data={"password": "test"})
         self.cookie = headers[b"set-cookie"].split(b";")[0]
@@ -42,6 +42,20 @@ class Messaging(unittest.IsolatedAsyncioTestCase):
                 response = await call(self.app, "/v1/message", "POST", self.cookie, body)
                 self.assertEqual(response[0], 400)
             send.assert_not_called()
+
+    async def test_stalled_helper_then_retry(self):
+        command = [sys.executable, "-I", "-c"]
+
+        async def attempt(code):
+            self.app.last_message = float("-inf")
+            with patch.object(daemon, "CAPTURE", [*command, code]):
+                response = await call(self.app, "/v1/message", "POST", self.cookie, self.payload)
+                await self.app.message_task
+                return response[0]
+
+        with patch.object(daemon, "MESSAGE_START_TIMEOUT", 0.1):
+            self.assertEqual(await attempt("import time; time.sleep(10)"), 503)
+        self.assertEqual(await attempt("print('sent');print('closed')"), 200)
 
     async def test_failed_delivery(self):
         response = await call(self.app, "/v1/message", "POST", self.cookie, self.payload)

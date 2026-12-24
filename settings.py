@@ -48,9 +48,6 @@ def load_config(path):
 def prepare(source, destination):
     if source.exists():
         config = load_config(source)
-        # Older deployments may have pinned a desktop account.
-        config.pop("capture_user", None)
-        config.pop("transport", None)
     else:
         bind = "0.0.0.0"
         print("HTTPS port [18443]: ", file=sys.stderr, end="", flush=True)

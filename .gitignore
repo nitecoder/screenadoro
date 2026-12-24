@@ -31,3 +31,10 @@ test-results/
 
 # Local installation archives
 /dist/
+
+# Local review notes and tools
+Screenpeek-review-*.md
+.ruff_cache/
+*.tar.gz
+*.bak
+*.log

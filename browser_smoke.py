@@ -19,6 +19,55 @@ from playwright.sync_api import expect, sync_playwright
 import screenpeekd as daemon
 
 
+def login_without_capture(page, password):
+    page.evaluate(
+        """async password => {
+                  const r = await fetch('/v1/login', {method:'POST',
+                    headers:{'Content-Type':'application/json','X-Screenpeek-Request':'1'},
+                    body:JSON.stringify({password})});
+                  if (!r.ok) throw Error(await r.text());
+                }""",
+        password,
+    )
+
+
+def check_legacy_history(browser, port, password, frame):
+    page = browser.new_page()
+    page.goto(f"https://localhost:{port}/")
+    page.evaluate(
+        """async data => {
+      const bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0));
+      const blob = new Blob([bytes], {type:'image/jpeg'});
+      const request = indexedDB.open("screenpeek", 1);
+      request.onupgradeneeded = () => {
+        const events = request.result.createObjectStore('events', {keyPath:'id',autoIncrement:true});
+        events.createIndex('pins','pin');
+        events.createIndex('expires','expires');
+        events.createIndex('pending','pending');
+        const images = request.result.createObjectStore('images');
+        events.add({id:1, kind:'image', at:Date.now()-90000000, pin:1, thumb:blob});
+        images.add(blob,1);
+        events.add({id:2, kind:'message', mode:'gentle', text:'Old event', at:Date.now(),
+                    expires:Date.now()+86400000});
+      };
+      await new Promise(resolve => request.onsuccess=resolve);
+      request.result.close();
+    }""",
+        base64.b64encode(frame).decode(),
+    )
+    login_without_capture(page, password)
+    with patch.object(daemon, "IDLE_SECONDS", 4):
+        page.reload()
+        expect(page.locator(".entry.message")).to_contain_text("Old event")
+        expect(page.locator(".entry.image")).to_contain_text("Unpin")
+        with page.expect_download() as saved:
+            page.click(".direct-download")
+        assert saved.value.path().read_bytes() == frame
+        expect(page.locator("#password")).to_be_visible(timeout=8000)
+        expect(page.locator(".shot")).to_have_count(0)
+    page.close()
+
+
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         subprocess.run(
@@ -49,7 +98,10 @@ def run_test(directory):
     pin = base64.b64encode(hashlib.sha256(public).digest()).decode()
     password = secrets.token_urlsafe(24)
     salt = secrets.token_bytes(16)
-    app = daemon.App({"salt": salt.hex(), "hash": daemon.digest(password.encode(), salt).hex()})
+    app = daemon.App(
+        {"salt": salt.hex(), "hash": daemon.digest(password.encode(), salt).hex()},
+        secrets.token_bytes(32),
+    )
     with socket.socket() as listener, sync_playwright() as playwright:
         listener.bind(("127.0.0.1", 0))
         port = listener.getsockname()[1]
@@ -67,7 +119,7 @@ def run_test(directory):
         browser = playwright.chromium.launch(
             channel="chrome", headless=True, args=[f"--ignore-certificate-errors-spki-list={pin}"]
         )
-        page = browser.new_page()
+        page = browser.new_context().new_page()
         page.set_default_timeout(8000)
         data = page.evaluate("""() => {
             const c=document.createElement('canvas');
@@ -178,11 +230,13 @@ def run_test(directory):
                 time.sleep(5.1)
                 page.reload()
                 expect(page.locator(".entry")).to_have_count(3)
-                second = base64.b64decode(page.evaluate("""() => {
+                second = base64.b64decode(
+                    page.evaluate("""() => {
                     const canvas = document.createElement('canvas');
                     canvas.width = 48;
                     return canvas.toDataURL('image/jpeg').split(',')[1];
-                }"""))
+                }""")
+                )
                 assert second != frame
                 capture.return_value = (200, second)
                 page.click("#refresh")
@@ -201,6 +255,37 @@ def run_test(directory):
                     assert all(name.endswith(".jpg") for name in archive.namelist())
                     assert {archive.read(name) for name in archive.namelist()} == {frame, second}
                 assert capture.call_count == previous_calls
+                # Inspect IndexedDB independently of the viewer's decryption code.
+                assert page.evaluate("""async () => {
+                  const request = indexedDB.open('screenpeek');
+                  const db = await new Promise(resolve => request.onsuccess=()=>resolve(request.result));
+                  const getAll = name => new Promise(resolve => {
+                    const r = db.transaction(name).objectStore(name).getAll();
+                    r.onsuccess=()=>resolve(r.result);
+                  });
+                  const events = await getAll('events'), images = await getAll('images');
+                  db.close();
+                  const sealed = value => value.iv.length === 12 && value.ciphertext instanceof ArrayBuffer;
+                  return events.length === 4 && images.length === 2 && images.every(sealed)
+                    && events.every(e => sealed(e.thumb || e.text));
+                }""")
+                other = page.context.new_page()
+                other.goto(f"https://localhost:{port}/")
+                expect(other.locator(".shot")).to_have_count(2)
+                page.click("#logout")
+                for tab in (page, other):
+                    expect(tab.locator("#password")).to_be_visible()
+                    expect(tab.locator(".direct-download")).to_have_count(0)
+                assert not app.sessions
+                other.close()
+                # Authenticate again without automatically requesting a third image.
+                login_without_capture(page, password)
+                page.reload()
+                expect(page.locator(".shot")).to_have_count(2)
+                expect(page.locator(".entry.message")).to_contain_text("Dinner <now>!")
+                with page.expect_download() as restored:
+                    page.locator(".direct-download").first.click()
+                assert restored.value.path().read_bytes() == second
                 # Advance the browser clock beyond the retention period, then reopen.
                 page.add_init_script("const realNow=Date.now; Date.now=()=>realNow()+86401000;")
                 page.reload()
@@ -214,8 +299,9 @@ def run_test(directory):
                 expect(page.locator("#password")).to_be_visible()
                 assert not page.context.cookies()
                 assert not app.sessions
+                check_legacy_history(browser, port, password, frame)
                 print(
-                    "PASS: Chrome HTTPS login, JPEG, cooldown, stale state, denial, timeline, downloads, ack, expiry, logout"
+                    "PASS: Chrome HTTPS login, JPEG, cooldown, stale state, denial, encrypted timeline, downloads, ack, expiry, cross-tab logout, migration"
                 )
             finally:
                 server.should_exit = True

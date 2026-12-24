@@ -12,9 +12,15 @@
   let exporting = false;
 
   // Keep full-size JPEGs separate so listing events only loads tiny previews.
+  const vault = historyVault();
   const db = new Promise((resolve, reject) => {
-    const open = indexedDB.open('screenpeek', 1);
-    open.onupgradeneeded = () => {
+    const open = indexedDB.open('screenpeek', 2);
+    open.onblocked = () => {
+      $('storage').hidden = false;
+      $('storage').textContent = 'Close older Screenpeek tabs to upgrade local history.';
+    };
+    open.onupgradeneeded = event => {
+      if (event.oldVersion === 1) return;
       const events = open.result.createObjectStore('events', {keyPath: 'id', autoIncrement: true});
       events.createIndex('expires', 'expires');
       events.createIndex('pending', 'pending');
@@ -22,10 +28,21 @@
       open.result.createObjectStore('images');
     };
     open.onerror = () => reject(open.error);
-    open.onsuccess = () => resolve(open.result);
+    open.onsuccess = () => {
+      open.result.onversionchange = () => open.result.close();
+      resolve(open.result);
+    };
   });
 
+  const ready = Promise.all([db, vault.unlock()]).then(() => vault.migrate(rawTransaction));
+
   async function transaction(mode, work) {
+    await ready;
+    if (stopped) throw new Error('Session ended');
+    return rawTransaction(mode, work);
+  }
+
+  async function rawTransaction(mode, work) {
     const database = await db;
     return new Promise((resolve, reject) => {
       const tx = database.transaction(['events', 'images'], mode);
@@ -39,7 +56,7 @@
   function storageError() {
     if (stopped) return;
     $('storage').hidden = false;
-    $('storage').textContent = 'Could not access local history. Check browser storage or free space.';
+    $('storage').textContent = 'Could not open encrypted history. Check browser storage and the laptop’s timeline key.';
   }
 
   function notifyChange() {
@@ -49,7 +66,14 @@
   }
 
   async function save(event, blob) {
-    event.expires = event.at + day;
+    await ready;
+    event = {...event, expires:event.at + day};
+    if (blob) {
+      event.thumb = await vault.seal(event.thumb, 'thumb', event.at);
+      blob = await vault.seal(blob, 'image', event.at);
+    } else {
+      event.text = await vault.seal(event.text, 'text', event.at);
+    }
     await transaction('readwrite', (events, images) => {
       const add = events.add(event);
       if (blob) add.onsuccess = () => images.add(blob, add.result);
@@ -192,6 +216,10 @@
       });
       if (stopped) return;
       if (shots.length !== entries.length) throw new Error('A screenshot is no longer available.');
+      for (const shot of shots) {
+        shot.blob = await vault.read(shot.blob, 'image', shot.at);
+        if (stopped) return;
+      }
       if (shots.length === 1) download(shots[0]);
       else {
         const zip = await makeZip(shots);
@@ -214,6 +242,8 @@
       get.onsuccess = () => { blob = get.result; };
     });
     if (!blob || stopped) return;
+    blob = await vault.read(blob, 'image', entry.at);
+    if (stopped) return;
     closePreview();
     selected = {...entry, blob};
     previewUrl = URL.createObjectURL(blob);
@@ -309,6 +339,11 @@
       }
     });
     if (stopped || version !== revision) return;
+    await Promise.all(page.map(async entry => {
+      const field = entry.kind === 'image' ? 'thumb' : 'text';
+      entry[field] = await vault.read(entry[field], field, entry.at);
+    }));
+    if (stopped || version !== revision) return;
     const visible = new Set(page.map(entry => entry.id));
     for (const id of checked.keys()) if (!visible.has(id)) checked.delete(id);
     updateSelection();
@@ -375,7 +410,8 @@
         if (stopped) return;
         const kind = receipt?.state || 'unknown';
         const at = receipt?.at || Date.now();
-        const result = {kind, at, expires: at+day, text:event.text, messageId:event.pending};
+        const text = typeof event.text === 'string' ? event.text : await vault.read(event.text, 'text', event.at);
+        const result = {kind, at, expires: at+day, text:await vault.seal(text, 'text', at), messageId:event.pending};
         if (pending?.pending === event.pending) pending = null;
         $('status').textContent = outcomes[kind] + ' · ' + new Date(at).toLocaleTimeString();
         await transaction('readwrite', events => {
@@ -463,6 +499,8 @@
   function stop() {
     if (stopped) return;
     stopped = true;
+    vault.lock();
+    db.then(database => database.close()).catch(() => {});
     clearInterval(sweep);
     clearInterval(check);
     channel?.close();

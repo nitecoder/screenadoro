@@ -8,7 +8,7 @@ import sys
 
 def loginctl(*args):
     return subprocess.check_output(
-        ["/usr/bin/loginctl", *args], text=True, timeout=5,
+        ["/usr/bin/loginctl", *args], text=True, timeout=2,
         env={"PATH": "/usr/bin", "LC_ALL": "C"}).strip()
 
 

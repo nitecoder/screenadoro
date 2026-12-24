@@ -9,14 +9,17 @@ import argparse
 import fcntl
 import html
 import json
-import re
 import os
-from pathlib import Path
+import re
 import subprocess
 import sys
+import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import gi
+
 gi.require_version("Gst", "1.0")
 from gi.repository import Gio, GLib, Gst
 
@@ -32,13 +35,13 @@ def msg(s):
 
 def active():
     """Refuse capture if the invoking user does not own the active unlocked seat0."""
-    s = subprocess.check_output(["loginctl", "show-seat", "seat0", "-p",
-                                 "ActiveSession", "--value"], text=True).strip()
+    s = subprocess.check_output(["/usr/bin/loginctl", "show-seat", "seat0", "-p",
+                                 "ActiveSession", "--value"], text=True, timeout=2).strip()
     if not s:
         raise RuntimeError("NO_SESSION")
-    out = subprocess.check_output(["loginctl", "show-session", s,
+    out = subprocess.check_output(["/usr/bin/loginctl", "show-session", s,
         "-p", "User", "-p", "Seat", "-p", "Remote", "-p", "Type",
-        "-p", "Active", "-p", "LockedHint", "-p", "Class"], text=True)
+        "-p", "Active", "-p", "LockedHint", "-p", "Class"], text=True, timeout=2)
     p = dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
     if (p.get("User") != str(os.getuid()) or p.get("Seat") != "seat0"
             or p.get("Remote") != "no" or p.get("Type") != "wayland"
@@ -56,6 +59,7 @@ class Portal:
     def __init__(self):
         self.bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
         self.session = None
+        self.deadline = time.monotonic() + 75
 
     def call(self, interface, method, args, reply=None, path=OBJECT, timeout=10000):
         return self.bus.call_sync(PORTAL, path, interface, method, args,
@@ -87,12 +91,14 @@ class Portal:
         try:
             result = self.call(CAST, method, v(sig, (*prefix, options)), "(o)")
             target[0] = result.unpack()[0]
-            timer = GLib.timeout_add_seconds(90, timeout)
+            # All three portal requests share one approval budget.
+            remaining = self.deadline - time.monotonic()
+            timer = GLib.timeout_add(max(1, int(remaining * 1000)), timeout)
             if not answer:
                 loop.run()
             if not answer:
                 try:
-                    self.call(REQUEST, "Close", None, path=target[0])
+                    self.call(REQUEST, "Close", None, path=target[0], timeout=2000)
                 except GLib.Error:
                     pass
                 raise RuntimeError("AUTHORIZATION_TIMEOUT")
@@ -159,7 +165,7 @@ class Portal:
     def close(self):
         if self.session:
             try:
-                self.call(SESSION, "Close", None, path=self.session)
+                self.call(SESSION, "Close", None, path=self.session, timeout=2000)
             except GLib.Error:
                 pass
 
@@ -199,7 +205,13 @@ def show_message():
 
 def popup(session, mode, text):
     from PySide6.QtCore import Qt, QTimer
-    from PySide6.QtWidgets import QApplication, QDialog, QLabel, QPushButton, QVBoxLayout
+    from PySide6.QtWidgets import (
+        QApplication,
+        QDialog,
+        QLabel,
+        QPushButton,
+        QVBoxLayout,
+    )
 
     app = QApplication.instance() or QApplication(["Screenpeek"])
     dialog = QDialog()
@@ -247,22 +259,36 @@ def popup(session, mode, text):
     button.clicked.connect(dialog.accept)
     layout.addWidget(button)
 
-    def check_session():
-        try:
-            if active() == session:
-                return
-        except (RuntimeError, OSError, subprocess.SubprocessError):
-            pass
-        dialog.reject()
-
-    timer = QTimer(dialog)
-    timer.timeout.connect(check_session)
-    timer.start(2000)
-    QTimer.singleShot(90000, dialog.reject)
     if active() != session:
         raise RuntimeError("SESSION_CHANGED")
-    QTimer.singleShot(0, lambda: print("sent", flush=True))
-    result = dialog.exec()
+
+    # Only the GUI thread may close the dialog. Never queue overlapping checks.
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        check = None
+
+        def check_session():
+            nonlocal check
+            if check is None:
+                check = worker.submit(active)
+                timer.start(100)
+                return
+            if not check.done():
+                return
+            try:
+                if check.result() != session:
+                    dialog.reject()
+            except (RuntimeError, OSError, subprocess.SubprocessError):
+                dialog.reject()
+            check = None
+            timer.start(2000)
+
+        timer = QTimer(dialog)
+        timer.timeout.connect(check_session)
+        timer.start(2000)
+        QTimer.singleShot(90000, dialog.reject)
+        QTimer.singleShot(0, lambda: print("sent", flush=True))
+        result = dialog.exec()
+        timer.stop()
     print("ack" if result == QDialog.DialogCode.Accepted else "closed", flush=True)
 
 
@@ -325,6 +351,6 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (RuntimeError, OSError, GLib.Error, subprocess.CalledProcessError) as exc:
+    except (RuntimeError, OSError, GLib.Error, subprocess.SubprocessError) as exc:
         msg(f"screenpeek: {exc}")
         sys.exit(1)

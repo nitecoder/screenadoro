@@ -2,12 +2,12 @@
 import importlib.util
 import io
 import os
-from pathlib import Path
 import runpy
 import sys
 import tempfile
 import unittest
-from unittest.mock import Mock, patch, call
+from pathlib import Path
+from unittest.mock import Mock, call, patch
 
 
 def backend():
@@ -42,6 +42,16 @@ class Desktop(unittest.TestCase):
                 self.assertEqual(env["XDG_RUNTIME_DIR"], f"/run/user/{uid}")
                 self.assertEqual(env["SCREENPEEK_SESSION"], "c2")
 
+    def test_session_lookup_timeout(self):
+        app = backend()
+        timeout = app.subprocess.TimeoutExpired("loginctl", 2)
+        for answers in ([timeout], ["c2", timeout]):
+            with patch.object(app.subprocess, "check_output", side_effect=answers) as query:
+                with self.assertRaises(app.subprocess.TimeoutExpired):
+                    app.active()
+                for invocation in query.call_args_list:
+                    self.assertEqual(invocation.kwargs["timeout"], 2)
+
     def test_ineligible_sessions(self):
         app = backend()
         properties = "User=1001\nSeat=seat0\nClass=user\nActive=yes\nLockedHint=no\nRemote=no\nType=wayland"
@@ -49,9 +59,9 @@ class Desktop(unittest.TestCase):
                          "Type=x11", "Active=no", "Seat=seat1", ""):
             with self.subTest(override=override), patch.object(os, "getuid", return_value=1001), \
                     patch.dict(os.environ, SCREENPEEK_SESSION="c2" if override else "c3"), \
-                    patch.object(app.subprocess, "check_output", side_effect=["c2", properties+"\n"+override]):
-                with self.assertRaises(RuntimeError):
-                    app.active()
+                    patch.object(app.subprocess, "check_output", side_effect=["c2", properties+"\n"+override]), \
+                    self.assertRaises(RuntimeError):
+                app.active()
 
     def test_first_prompt_denial_and_reuse(self):
         app = backend()

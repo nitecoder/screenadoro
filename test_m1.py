@@ -1,8 +1,9 @@
 """Offline Web v3 boundary checks. Never run the capture adapter."""
+
 import asyncio
 import subprocess
-import threading
 import sys
+import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -13,10 +14,11 @@ from test_protocol import call
 
 class Sessions(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.app = daemon.App({})
+        self.app = daemon.App({}, bytes(32))
         with patch.object(daemon, "check_password", return_value=True):
             status, headers, _ = await call(
-                self.app, "/v1/login", "POST", data={"password": "synthetic"})
+                self.app, "/v1/login", "POST", data={"password": "synthetic"}
+            )
         self.assertEqual(status, 200)
         self.cookie = headers[b"set-cookie"].split(b";")[0]
 
@@ -29,8 +31,27 @@ class Sessions(unittest.IsolatedAsyncioTestCase):
         with patch.object(daemon, "capture_image") as capture:
             status, headers, _ = await self.post()
             self.assertEqual(status, 401)
-            self.assertIn(b"Max-Age=0", headers[b"set-cookie"])
+            self.assertNotIn(b"set-cookie", headers)
             capture.assert_not_called()
+
+    async def test_timeline_key_requires_login_and_never_extends_idle_time(self):
+        session = next(iter(self.app.sessions.values()))
+        session.last_seen -= 30
+        before = session.last_seen
+        for endpoint in ("history-key", "session"):
+            path = "/v1/" + endpoint
+            self.assertEqual((await call(self.app, path, "POST"))[0], 401)
+            self.assertEqual((await call(self.app, path, cookie=self.cookie))[0], 405)
+            self.assertEqual((await self.post(endpoint, marker=False))[0], 403)
+            self.assertEqual((await self.post(endpoint, origin=b"https://example.org"))[0], 403)
+        status, headers, key = await self.post("history-key")
+        self.assertEqual(
+            (status, headers[b"cache-control"], key), (200, b"no-store", self.app.history_key)
+        )
+        self.assertLessEqual(int((await self.post("session"))[2]), daemon.IDLE_SECONDS - 30)
+        self.assertEqual(before, session.last_seen)
+        await self.post("logout")
+        self.assertEqual((await self.post("history-key"))[0], 401)
 
     async def test_foreign_origin_cannot_sign_out_or_capture(self):
         with patch.object(daemon, "capture_image") as capture:
@@ -91,11 +112,18 @@ class Adapter(unittest.TestCase):
             self.assertEqual(run("import os; os.write(1, bytes.fromhex('ffd800ffd9'))")[0], 200)
 
     def test_failed_helper_never_returns_stdout(self):
-        for reason, expected in [(b"LOCKED", 409), (b"SESSION_CHANGED", 409),
-                                 (b"NOT_ENROLLED", 403), (b"CAPTURE_DENIED", 403),
-                                 (b"PIPELINE_START_FAILED", 503)]:
+        for reason, expected in [
+            (b"LOCKED", 409),
+            (b"SESSION_CHANGED", 409),
+            (b"NOT_ENROLLED", 403),
+            (b"CAPTURE_DENIED", 403),
+            (b"PIPELINE_START_FAILED", 503),
+        ]:
             result = subprocess.CompletedProcess([], 1, b"private frame", reason)
-            with self.subTest(reason=reason), patch.object(daemon, "run_capture", return_value=result):
+            with (
+                self.subTest(reason=reason),
+                patch.object(daemon, "run_capture", return_value=result),
+            ):
                 status, body = daemon.capture_image()
                 self.assertEqual(status, expected)
                 self.assertNotIn(result.stdout, body)
@@ -107,10 +135,55 @@ class Adapter(unittest.TestCase):
                 self.assertEqual(daemon.capture_image()[0], 502)
 
     def test_timeout_and_missing_helper(self):
-        for error, status in [(subprocess.TimeoutExpired([], 125), 504),
-                              (FileNotFoundError(), 503)]:
+        for error, status in [
+            (subprocess.TimeoutExpired([], 125), 504),
+            (FileNotFoundError(), 503),
+        ]:
             with patch.object(daemon, "run_capture", side_effect=error):
                 self.assertEqual(daemon.capture_image()[0], status)
+
+
+class LoginLimits(unittest.IsolatedAsyncioTestCase):
+    async def test_clients_are_independent(self):
+        app = daemon.App({}, bytes(32))
+
+        async def login(peer):
+            return await call(app, "/v1/login", "POST", data={"password": "test"}, peer=peer)
+
+        with patch.object(daemon, "check_password", side_effect=[False, False, True]):
+            self.assertEqual((await login("127.0.0.1"))[0], 401)
+            self.assertEqual((await login("127.0.0.1"))[0], 401)
+            status, headers, _ = await login("127.0.0.1")
+            self.assertEqual(status, 429)
+            self.assertIn(b"retry-after", headers)
+            self.assertEqual((await login("192.168.1.5"))[0], 200)
+
+    def test_rotating_peers_and_recovery(self):
+        with patch.object(daemon.time, "monotonic", return_value=0) as clock:
+            limit = daemon.LoginThrottle()
+            for peer in range(5):
+                self.assertEqual(limit.retry_after(peer), 0)
+                limit.record(peer, False)
+            self.assertEqual(limit.retry_after(5), 2)
+            clock.return_value = 1
+            self.assertEqual(limit.retry_after(6), 1)
+            clock.return_value = 2
+            self.assertEqual(limit.retry_after(7), 0)
+            clock.return_value = 305
+            limit.record(7, True)
+            self.assertFalse(limit.peers)
+
+    def test_backoff_and_reset(self):
+        with patch.object(daemon.time, "monotonic", return_value=0) as clock:
+            limit = daemon.LoginThrottle()
+            limit.record("a", False)
+            for delay in [2, 4, 8, 16, 30, 30]:
+                limit.record("a", False)
+                self.assertEqual(limit.retry_after("a"), delay)
+                clock.return_value += delay
+                self.assertEqual(limit.retry_after("a"), 0)
+            limit.record("a", True)
+            self.assertEqual(limit.retry_after("a"), 0)
 
 
 if __name__ == "__main__":

@@ -2,7 +2,11 @@
 import shutil
 import subprocess
 import unittest
-from web_ui import VIEWER_JS, LOGIN_JS
+from pathlib import Path
+
+WEB = Path(__file__).with_name("web")
+VIEWER_JS = (WEB / "viewer.js").read_bytes()
+LOGIN_JS = (WEB / "login.js").read_bytes()
 
 
 class Viewer(unittest.TestCase):
