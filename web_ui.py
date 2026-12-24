@@ -70,6 +70,7 @@ async function capture(){
     const r=await fetch('/v1/screenshot',{method:'POST',headers,credentials:'same-origin',cache:'no-store',redirect:'error'});
     if(ended)return;
     if(r.status===401){signedOut();return;}
+    if(r.status===403||r.status===504){interval.value='0';throw new Error((await r.text())+' Auto-refresh off.');}
     if(!r.ok){throw new Error(await r.text());}
     if(r.headers.get('Content-Type')!=='image/jpeg')throw new Error('Invalid response.');
     const blob=await r.blob();if(ended)return;if(blob.size>20*1024*1024)throw new Error('Image too large.');

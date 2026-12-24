@@ -1,9 +1,46 @@
-#!/bin/sh
-# Runs as the selected, already-authorized desktop account.
-set -eu
-uid=$(/usr/bin/id -u)
-[ "$uid" != 0 ] || exit 1
-export XDG_RUNTIME_DIR="/run/user/$uid"
-export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
-# Bound the desktop process independently if the daemon or sudo exits.
-exec /usr/bin/timeout --kill-after=2s 120s /usr/bin/python /usr/local/bin/screenpeek capture
+#!/usr/bin/python -I
+"""Fixed sudo entry point. Drop privileges before accessing any desktop data."""
+import os
+import pwd
+import subprocess
+import sys
+
+
+def loginctl(*args):
+    return subprocess.check_output(
+        ["/usr/bin/loginctl", *args], text=True, timeout=5,
+        env={"PATH": "/usr/bin", "LC_ALL": "C"}).strip()
+
+
+def main():
+    if len(sys.argv) != 1 or os.getuid() != 0:
+        raise SystemExit("Expected a no-argument service invocation")
+    session = loginctl("show-seat", "seat0", "-p", "ActiveSession", "--value")
+    if not session or not session.isalnum():
+        raise SystemExit("NO_SESSION")
+    uid = int(loginctl("show-session", session, "-p", "User", "--value"))
+    if uid < 1000 or uid == 65534:
+        raise SystemExit("NO_ELIGIBLE_SESSION")
+    user = pwd.getpwuid(uid)
+    if user.pw_name == "screenpeekd" or user.pw_gid == 0:
+        raise SystemExit("NO_ELIGIBLE_SESSION")
+
+    os.chdir("/")
+    os.initgroups(user.pw_name, user.pw_gid)
+    os.setgid(user.pw_gid)
+    os.setuid(uid)
+    runtime = f"/run/user/{uid}"
+    os.execve("/usr/bin/timeout", [
+        "timeout", "--kill-after=2s", "120s", "/usr/bin/python", "-I",
+        "/usr/local/bin/screenpeek", "capture",
+    ], {"HOME": user.pw_dir, "USER": user.pw_name, "LOGNAME": user.pw_name,
+        "PATH": "/usr/bin", "XDG_RUNTIME_DIR": runtime,
+        "DBUS_SESSION_BUS_ADDRESS": f"unix:path={runtime}/bus",
+        "SCREENPEEK_SESSION": session})
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (KeyError, ValueError, subprocess.SubprocessError):
+        raise SystemExit("NO_ELIGIBLE_SESSION")

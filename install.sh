@@ -22,6 +22,8 @@ flock -n 9 || { echo 'Another installation is running.' >&2; exit 1; }
 for dir in /etc/screenpeek /opt/screenpeekd; do
     [[ ! -L $dir && ( ! -e $dir || -d $dir ) ]] || exit 1
 done
+echo 'The fixed sudo helper selects the active seat0 account and drops privileges before capture.'
+echo 'Each desktop user approves sharing in KDE. No account is pinned.'
 existing=false
 for file in "${files[@]}"; do
     [[ ! -L $file && ( ! -e $file || -f $file ) ]] || { echo "Unsafe path $file"; exit 1; }
@@ -37,18 +39,14 @@ read -r -p 'Install required system packages with pacman? [y/N] ' yn
 pacman -S --needed python uvicorn python-gobject pipewire gst-plugin-pipewire gst-plugins-good gstreamer openssl sudo
 /usr/bin/python -I -c 'import gi; gi.require_version("Gst","1.0"); from gi.repository import Gst; import uvicorn'
 if [[ -e $cfg ]]; then
-    mapfile -t values < <(/usr/bin/python -c 'import json; c=json.load(open("/etc/screenpeek/control.json")); print(c.get("capture_user","ulocal"));print(c["bind"]);print(c["port"])')
-    user=${values[0]}; bind=${values[1]}; port=${values[2]}
+    mapfile -t values < <(/usr/bin/python -c 'import json; c=json.load(open("/etc/screenpeek/control.json")); print(c["bind"]);print(c["port"])')
+    bind=${values[0]}; port=${values[1]}
 else
     ip -4 -br address
-    read -r -p 'Desktop user to enroll [ulocal]: ' user
-    user=${user:-ulocal}
     read -r -p 'Laptop LAN IPv4 address to bind: ' bind
     read -r -p 'HTTPS port [18443]: ' port
     port=${port:-18443}
 fi
-[[ $user =~ ^[a-z_][a-z0-9_-]*$ && $user != root && $user != screenpeekd ]] || { echo 'Invalid desktop user'; exit 1; }
-[[ $(id -u "$user") -ge 1000 ]] || { echo 'A standard desktop user is required.'; exit 1; }
 /usr/bin/python - "$bind" "$port" <<'PYSET'
 import ipaddress,sys
 ip = ipaddress.IPv4Address(sys.argv[1])
@@ -65,11 +63,11 @@ stage=$(mktemp -d /run/screenpeek.XXXXXXXX)
 trap 'rm -rf -- "$stage"' EXIT
 install -m 0600 screenpeekd.py web_ui.py screenpeek.py screenpeek-capture screenpeekd.service "$stage/"
 /usr/bin/python -I -m py_compile "$stage/"*.py
-sh -n "$stage/screenpeek-capture"
+/usr/bin/python -I -m py_compile "$stage/screenpeek-capture"
 if [[ -e $cfg ]]; then
     cp "$cfg" "$stage/control.json"
 else
-    /usr/bin/python "$stage/screenpeekd.py" --init --bind "$bind" --port "$port" --capture-user "$user"
+    /usr/bin/python "$stage/screenpeekd.py" --init --bind "$bind" --port "$port"
 fi
 if [[ -e $cert || -e $key ]]; then
     [[ -f $cert && -f $key ]] || { echo 'Incomplete TLS pair. Restore both files first.'; exit 1; }
@@ -106,7 +104,7 @@ if len(bytes.fromhex(record["salt"])) != 16 or len(bytes.fromhex(record["hash"])
 ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER).load_cert_chain(
     stage / "server.crt", stage / "server.key", password=b"")
 PYTLS
-printf 'screenpeekd ALL=(%s) NOPASSWD: /usr/local/bin/screenpeek-capture ""\n' "$user" > "$stage/screenpeekd"
+printf 'screenpeekd ALL=(root) NOPASSWD: /usr/local/bin/screenpeek-capture ""\n' > "$stage/screenpeekd"
 chmod 440 "$stage/screenpeekd"
 visudo -cf "$stage/screenpeekd"
 visudo -c
@@ -235,6 +233,4 @@ PYREADY
 systemctl is-active "$unit"
 trap - EXIT INT TERM
 rm -rf -- "$stage"
-echo "Enroll the desktop locally (as $user) using: /usr/local/bin/screenpeek enroll"
-echo 'Existing valid enrollment can be reused. Authorize sharing in KDE and leave capture indications enabled.'
 echo "Open https://$bind:$port/ or the matching certificate DNS name in a trusted browser."

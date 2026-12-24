@@ -14,7 +14,6 @@ import os
 from pathlib import Path
 import secrets
 import selectors
-import re
 import subprocess
 import time
 from web_ui import LOGIN, VIEWER, STYLE, LOGIN_JS, VIEWER_JS
@@ -22,7 +21,7 @@ from web_ui import LOGIN, VIEWER, STYLE, LOGIN_JS, VIEWER_JS
 CONFIG = Path("/etc/screenpeek/control.json")
 CERT = "/etc/screenpeek/server.crt"
 KEY = "/etc/screenpeek/server.key"
-CAPTURE = ["/usr/bin/sudo", "-n", "-H", "-u", "ulocal", "/usr/local/bin/screenpeek-capture"]
+CAPTURE = ["/usr/bin/sudo", "-n", "-H", "/usr/local/bin/screenpeek-capture"]
 MAX_JPEG = 20 * 1024 * 1024
 LOG = logging.getLogger("screenpeek")
 
@@ -38,14 +37,13 @@ def make_password():
     salt = secrets.token_bytes(16)
     return {"salt": salt.hex(), "hash": digest(first.encode(), salt).hex()}
 
-def init_config(path, bind, port, capture_user="ulocal"):
+def init_config(path, bind, port):
     ip = ipaddress.ip_address(bind)
     if ip.is_unspecified or ip.is_multicast:
         raise SystemExit("Use an explicit LAN address or loopback, not a wildcard.")
     if not 1 <= port <= 65535:
         raise SystemExit("Invalid port.")
-    validate_user(capture_user)
-    data = {"bind": bind, "port": port, "capture_user": capture_user, "password": make_password()}
+    data = {"bind": bind, "port": port, "password": make_password()}
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "w") as f:
         json.dump(data, f, indent=2)
@@ -63,12 +61,6 @@ def check_password(password, record):
                                    bytes.fromhex(record["hash"]))
     except (ValueError, UnicodeError):
         return False
-
-def validate_user(user):
-    if not re.fullmatch(r"[a-z_][a-z0-9_-]*", user) or user == "root":
-        raise ValueError("Invalid non-root capture account")
-    return user
-
 
 CAPTURE_TIMEOUT = 125
 MAX_STDERR = 64 * 1024
@@ -284,10 +276,9 @@ def main():
     parser.add_argument("--init", action="store_true", help="Create new config; refuses overwrite")
     parser.add_argument("--bind", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=18443)
-    parser.add_argument("--capture-user", default="ulocal")
     args = parser.parse_args()
     if args.init:
-        init_config(args.config, args.bind, args.port, args.capture_user)
+        init_config(args.config, args.bind, args.port)
         return
     if os.geteuid() == 0:
         raise SystemExit("Run daemon as the dedicated non-root service account.")
@@ -295,9 +286,6 @@ def main():
     address = ipaddress.ip_address(cfg["bind"])
     if address.is_unspecified or address.is_multicast:
         raise SystemExit("Wildcard or multicast bind not allowed.")
-    global CAPTURE
-    user = validate_user(cfg.get("capture_user", "ulocal"))
-    CAPTURE = ["/usr/bin/sudo", "-n", "-H", "-u", user, "/usr/local/bin/screenpeek-capture"]
     logging.basicConfig(level=logging.INFO)
     import uvicorn
     import ssl

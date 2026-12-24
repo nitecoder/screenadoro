@@ -35,11 +35,12 @@ def active():
         raise RuntimeError("NO_SESSION")
     out = subprocess.check_output(["loginctl", "show-session", s,
         "-p", "User", "-p", "Seat", "-p", "Remote", "-p", "Type",
-        "-p", "Active", "-p", "LockedHint"], text=True)
+        "-p", "Active", "-p", "LockedHint", "-p", "Class"], text=True)
     p = dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
     if (p.get("User") != str(os.getuid()) or p.get("Seat") != "seat0"
             or p.get("Remote") != "no" or p.get("Type") != "wayland"
-            or p.get("Active") != "yes"):
+            or p.get("Active") != "yes" or p.get("Class") != "user"
+            or os.environ.get("SCREENPEEK_SESSION", s) != s):
         raise RuntimeError("NO_ELIGIBLE_SESSION")
     if p.get("LockedHint") != "no":
         raise RuntimeError("LOCKED")
@@ -178,14 +179,12 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         if args.action == "forget":
             tokenfile.unlink(missing_ok=True)
-            msg("Saved restore token forgotten. Re-enroll to share again.")
+            msg("Saved restore token forgotten. KDE may ask again on the next request.")
             return
         s = active()
         restore = None
-        if args.action == "capture":
-            if not tokenfile.exists():
-                raise RuntimeError("NOT_ENROLLED: enroll with the desktop user's approval first")
-            restore = tokenfile.read_text().strip()
+        if args.action == "capture" and tokenfile.exists():
+            restore = tokenfile.read_text().strip() or None
         Gst.init(None)
         p = Portal()
         try:
@@ -196,10 +195,13 @@ def main():
                 p.notify()
             data = p.start(restore)
             new_token = data.get("restore_token")
-            if not new_token:
+            if new_token:
+                save_token(tokenfile, new_token)
+            else:
+                # A successful Start can authorize only this portal session.
                 tokenfile.unlink(missing_ok=True)
-                raise RuntimeError("PERSISTENT_AUTHORIZATION_NOT_GRANTED")
-            save_token(tokenfile, new_token)
+                if args.action == "enroll":
+                    raise RuntimeError("PERSISTENT_AUTHORIZATION_NOT_GRANTED")
             if args.action == "enroll":
                 msg("Enrollment succeeded; no image captured.")
                 return
