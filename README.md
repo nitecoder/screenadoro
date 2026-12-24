@@ -84,7 +84,10 @@ after 20 idle minutes or two hours total. Responses use no-store.
 
 Every successful capture adds a thumbnail. Open it to inspect the original. **Download** saves
 the latest image. **Download JPEG** in the preview saves that specific image.
-Downloads are ordinary files outside the cleanup policy.
+Use **Download** on any timeline row to save that JPEG directly. Check
+several screenshots and choose **Download ZIP** to save their original JPEGs
+together. The viewer builds the ZIP locally. A single checked image downloads
+as a JPEG. Downloads are ordinary files outside the cleanup policy.
 
 The timeline uses IndexedDB in the viewing browser. Use the same browser
 profile, hostname and port each time. The short name and .local name have

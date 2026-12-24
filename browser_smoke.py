@@ -11,6 +11,7 @@ import threading
 import time
 from pathlib import Path
 from unittest.mock import patch
+from zipfile import ZipFile
 
 import uvicorn
 from playwright.sync_api import expect, sync_playwright
@@ -129,6 +130,16 @@ def run_test(directory):
                 with page.expect_download() as current:
                     page.click("#download")
                 assert current.value.path().read_bytes() == frame
+                with page.expect_download() as direct:
+                    page.click(".direct-download")
+                assert direct.value.path().read_bytes() == frame
+                page.check(".pick")
+                with page.expect_download() as single:
+                    page.click("#download-selected")
+                assert single.value.suggested_filename.endswith(".jpg")
+                assert single.value.path().read_bytes() == frame
+                page.click("#clear-selection")
+                expect(page.locator("#selection")).to_be_hidden()
                 page.click(".shot")
                 expect(page.locator("#saved-image")).to_be_visible()
                 with page.expect_download() as saved:
@@ -167,8 +178,29 @@ def run_test(directory):
                 time.sleep(5.1)
                 page.reload()
                 expect(page.locator(".entry")).to_have_count(3)
+                second = base64.b64decode(page.evaluate("""() => {
+                    const canvas = document.createElement('canvas');
+                    canvas.width = 48;
+                    return canvas.toDataURL('image/jpeg').split(',')[1];
+                }"""))
+                assert second != frame
+                capture.return_value = (200, second)
                 page.click("#refresh")
                 expect(page.locator(".shot")).to_have_count(2)
+                previous_calls = capture.call_count
+                expect(page.locator(".pick")).to_have_count(2)
+                page.locator(".pick").first.check()
+                page.locator(".pick").last.check()
+                expect(page.locator("#download-selected")).to_have_text("Download ZIP (2)")
+                with page.expect_download() as batch:
+                    page.click("#download-selected")
+                assert batch.value.suggested_filename.endswith(".zip")
+                with ZipFile(batch.value.path()) as archive:
+                    assert archive.testzip() is None
+                    assert len(archive.namelist()) == 2
+                    assert all(name.endswith(".jpg") for name in archive.namelist())
+                    assert {archive.read(name) for name in archive.namelist()} == {frame, second}
+                assert capture.call_count == previous_calls
                 # Advance the browser clock beyond the retention period, then reopen.
                 page.add_init_script("const realNow=Date.now; Date.now=()=>realNow()+86401000;")
                 page.reload()

@@ -8,6 +8,8 @@
   let limit = 40, pinnedOnly = false, revision = 0, stopped = false;
   let latest, selected, previewUrl, polling, pending;
   const thumbnails = [];
+  const checked = new Map();
+  let exporting = false;
 
   // Keep full-size JPEGs separate so listing events only loads tiny previews.
   const db = new Promise((resolve, reject) => {
@@ -103,12 +105,106 @@
     notifyChange();
   }
 
-  function download({blob, at}) {
+  // JPEGs are already compressed. Store them as-is in a standard ZIP, reading
+  // one image at a time for its checksum and reusing the Blob for the payload.
+  const crcTable = Uint32Array.from({length: 256}, (_, value) => {
+    for (let bit = 0; bit < 8; bit++) {
+      value = (value >>> 1) ^ ((value & 1) ? 0xedb88320 : 0);
+    }
+    return value;
+  });
+
+  async function makeZip(shots) {
+    const files = [], directory = [];
+    let offset = 0, directorySize = 0;
+    for (const {id, at, blob} of shots) {
+      if (stopped) return;
+      const name = new TextEncoder().encode(filename(at, '-' + id));
+      const date = new Date(at);
+      let crc = 0xffffffff;
+      for (const byte of new Uint8Array(await blob.arrayBuffer())) {
+        crc = (crc >>> 8) ^ crcTable[(crc ^ byte) & 255];
+      }
+
+      // The local header and central directory share the same 26-byte fields.
+      const header = new DataView(new ArrayBuffer(30));
+      header.setUint32(0, 0x04034b50, true);
+      header.setUint16(4, 20, true);
+      header.setUint16(10, (date.getHours()<<11) | (date.getMinutes()<<5) | (date.getSeconds()>>1), true);
+      header.setUint16(12, ((date.getFullYear()-1980)<<9) | ((date.getMonth()+1)<<5) | date.getDate(), true);
+      header.setUint32(14, ~crc, true);
+      header.setUint32(18, blob.size, true);
+      header.setUint32(22, blob.size, true);
+      header.setUint16(26, name.length, true);
+      files.push(header, name, blob);
+
+      const record = new DataView(new ArrayBuffer(46));
+      record.setUint32(0, 0x02014b50, true);
+      record.setUint16(4, 20, true);
+      new Uint8Array(record.buffer, 6, 26).set(new Uint8Array(header.buffer, 4));
+      record.setUint32(42, offset, true);
+      directory.push(record, name);
+      offset += header.byteLength + name.length + blob.size;
+      directorySize += record.byteLength + name.length;
+      if (offset + directorySize + 22 >= 2 ** 32 || shots.length >= 65535) {
+        throw new Error('Selection too large for a ZIP. Download in smaller groups.');
+      }
+    }
+    const end = new DataView(new ArrayBuffer(22));
+    end.setUint32(0, 0x06054b50, true);
+    end.setUint16(8, shots.length, true);
+    end.setUint16(10, shots.length, true);
+    end.setUint32(12, directorySize, true);
+    end.setUint32(16, offset, true);
+    return new Blob([...files, ...directory, end], {type:'application/zip'});
+  }
+
+  function filename(at, suffix = '') {
+    return 'screenpeek-' + new Date(at).toISOString().replace(/[:.]/g, '-') + suffix + '.jpg';
+  }
+
+  function download({blob, at}, name = filename(at)) {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = 'screenpeek-' + new Date(at).toISOString().replace(/[:.]/g, '-') + '.jpg';
+    a.download = name;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+  }
+
+  function updateSelection() {
+    $('selection').hidden = checked.size === 0;
+    $('download-selected').textContent = checked.size > 1
+      ? 'Download ZIP (' + checked.size + ')' : 'Download JPEG';
+  }
+
+  async function exportShots(entries) {
+    if (exporting || stopped || !entries.length) return;
+    exporting = true;
+    $('download-selected').disabled = true;
+    $('status').textContent = 'Preparing download...';
+    try {
+      const shots = [];
+      await transaction('readonly', (_, images) => {
+        for (const [id, at] of entries) {
+          const get = images.get(id);
+          get.onsuccess = () => { if (get.result) shots.push({id, at, blob:get.result}); };
+        }
+      });
+      if (stopped) return;
+      if (shots.length !== entries.length) throw new Error('A screenshot is no longer available.');
+      if (shots.length === 1) download(shots[0]);
+      else {
+        const zip = await makeZip(shots);
+        if (stopped) return;
+        download({blob:zip}, 'screenpeek-' + Date.now() + '.zip');
+      }
+      $('status').textContent = 'Download started.';
+    } catch (err) {
+      if (!stopped) $('status').textContent = err.message || 'Download failed.';
+    } finally {
+      exporting = false;
+      $('download-selected').disabled = false;
+    }
   }
 
   async function preview(entry) {
@@ -159,7 +255,20 @@
       view.onclick = () => preview(entry).catch(storageError);
       const toggle = element('button', 'link', entry.pin ? 'Unpin' : 'Pin');
       toggle.onclick = () => pin(entry);
-      item.append(view, toggle);
+      const check = element('input', 'pick');
+      check.type = 'checkbox';
+      check.setAttribute('aria-label', 'Select screenshot ' + date.toLocaleString());
+      check.checked = checked.has(entry.id);
+      check.onchange = () => {
+        if (check.checked) checked.set(entry.id, entry.at);
+        else checked.delete(entry.id);
+        updateSelection();
+      };
+      const saveImage = element('button', 'link direct-download', 'Download');
+      saveImage.onclick = () => exportShots([[entry.id, entry.at]]);
+      const actions = element('div', 'shot-actions');
+      actions.append(saveImage, toggle);
+      item.append(check, view, actions);
     } else {
       const title = entry.kind === 'message' ? modes[entry.mode] + ' sent' : outcomes[entry.kind];
       details.append(element('strong', '', title), element('p', '', entry.text), time);
@@ -200,6 +309,9 @@
       }
     });
     if (stopped || version !== revision) return;
+    const visible = new Set(page.map(entry => entry.id));
+    for (const id of checked.keys()) if (!visible.has(id)) checked.delete(id);
+    updateSelection();
     clearList();
     $('entries').append(...page.map(row));
     if (!page.length) $('entries').append(element('p', 'sub', pinnedOnly ? 'No pinned screenshots.' : 'No activity yet.'));
@@ -322,6 +434,12 @@
     }
   };
 
+  $('download-selected').onclick = () => exportShots([...checked]);
+  $('clear-selection').onclick = () => {
+    checked.clear();
+    document.querySelectorAll('.pick').forEach(box => { box.checked = false; });
+    updateSelection();
+  };
   $('download').onclick = () => { if (latest) download(latest); };
   $('saved-download').onclick = () => { if (selected) download(selected); };
   $('close-preview').onclick = closePreview;
@@ -348,6 +466,8 @@
     clearInterval(sweep);
     clearInterval(check);
     channel?.close();
+    checked.clear();
+    updateSelection();
     clearList();
     closePreview();
     $('send').disabled = true;

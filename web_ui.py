@@ -37,6 +37,10 @@ VIEWER = (BASE_HEAD + """<body class="viewer-layout"><header>
 <div class="rail-head"><h2>Timeline</h2><button class="link" id="filter" aria-pressed="false">Pinned</button></div>
 <p class="sub">This browser &middot; 24 hours unless pinned</p>
 <p id="storage" role="status" hidden></p>
+<div id="selection" class="rail-head" hidden>
+<button id="download-selected">Download JPEG</button>
+<button id="clear-selection" class="link">Clear selection</button>
+</div>
 <div id="entries"></div>
 <button id="older" class="secondary" hidden>Show older</button>
 </aside></div>
@@ -98,6 +102,12 @@ h2{font-size:18px;margin:0}
 .link[aria-pressed=true]{background:#dfecff}
 .danger,#storage{color:#a12828}
 .entry{display:flex;align-items:center;gap:9px;border-top:1px solid #e6ebf1;padding:12px 0}
+#selection{position:sticky;top:-16px;background:white;padding:10px 0;z-index:1}
+#selection button{font-size:13px;padding:7px}
+.entry.image{display:grid;grid-template-columns:auto minmax(0,1fr);row-gap:1px}
+.pick{width:17px;height:17px;cursor:pointer;accent-color:#145abf;margin:0}
+.shot-actions{grid-column:2;display:flex;gap:6px;padding-left:80px;flex-wrap:wrap}
+.shot-actions button{padding:4px 6px}
 .entry:first-child{margin-top:12px}
 .entry img{width:76px;height:50px;object-fit:contain;background:#20252c;border-radius:6px}
 .entry .details{min-width:0;flex:1;overflow-wrap:anywhere;font-size:13px}
