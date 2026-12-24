@@ -1,5 +1,5 @@
 [Unit]
-Description=Screenadoro authorized screenshot HTTPS service
+Description=ScreenaDoro authorized screenshot HTTPS service
 Wants=network-online.target
 After=network-online.target
 

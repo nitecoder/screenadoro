@@ -64,18 +64,20 @@ class Firewall(unittest.TestCase):
         self.assertEqual(self.rules, {fw.managed(self.rule)})
 
     def test_restore_previous_label_on_rollback(self):
-        old = fw.managed(self.rule, "Screenpeek LAN")
-        self.rules.add(old)
-        new = self.plan("192.168.1.19", "y", "y")["new"]
-        fw.update(self.path)
-        self.assertEqual(self.rules, {fw.managed(new)})
-        fw.update(self.path, rollback=True)
-        self.assertEqual(self.rules, {old})
+        for label in ("Screenpeek LAN", "Screenadoro LAN"):
+            with self.subTest(label=label):
+                old = fw.managed(self.rule, label)
+                self.rules = {old}
+                new = self.plan("192.168.1.19", "y", "y")["new"]
+                fw.update(self.path)
+                self.assertEqual(self.rules, {fw.managed(new)})
+                fw.update(self.path, rollback=True)
+                self.assertEqual(self.rules, {old})
 
     def test_skip_and_existing(self):
         self.assertIsNone(self.plan(""))
         self.assertIsNone(fw.plan("127.0.0.1", "18443"))
-        for suffix in ("", " comment 'manual'", " comment 'Screenadoro LAN'"):
+        for suffix in ("", " comment 'manual'", " comment 'ScreenaDoro LAN'"):
             existing = "ufw " + self.rule + suffix
             self.rules = {existing}
             self.assertIsNone(self.plan("y"))

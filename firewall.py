@@ -9,7 +9,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-LABEL = "Screenadoro LAN"
+LABEL = "ScreenaDoro LAN"
 PREVIOUS_LABEL = "Screenpeek LAN"
 PRIVATE = tuple(map(ipaddress.IPv4Network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))
 INTERFACE = r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}"
@@ -97,7 +97,7 @@ def plan(bind, port):
             return None
         match = re.fullmatch(
             rf"ufw (allow in on {INTERFACE} from [0-9./]+ to (?:any|[0-9.]+) "
-            rf"port [0-9]+ proto tcp) comment '({LABEL}|{PREVIOUS_LABEL})'",
+            rf"port [0-9]+ proto tcp) comment '({LABEL}|Screenadoro LAN|{PREVIOUS_LABEL})'",
             line,
         )
         if match:

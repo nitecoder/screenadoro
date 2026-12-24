@@ -23,7 +23,7 @@ def login_without_capture(page, password):
     page.evaluate(
         """async password => {
                   const r = await fetch('/v1/login', {method:'POST',
-                    headers:{'Content-Type':'application/json','X-Screenadoro-Request':'1'},
+                    headers:{'Content-Type':'application/json','X-ScreenaDoro-Request':'1'},
                     body:JSON.stringify({password})});
                   if (!r.ok) throw Error(await r.text());
                 }""",
@@ -159,7 +159,7 @@ def run_test(directory):
                         stdout=subprocess.DEVNULL,
                     )
                 page.goto(f"https://localhost:{port}/")
-                expect(page.locator("h1")).to_have_text("Screenadoro")
+                expect(page.locator("h1")).to_have_text("ScreenaDoro")
                 page.fill("#password", "wrong")
                 page.click("#sign-in")
                 expect(page.locator("#status")).to_have_text("Incorrect password")

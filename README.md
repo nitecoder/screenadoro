@@ -1,10 +1,10 @@
-# Screenadoro
+# ScreenaDoro
 
 Open a browser, sign in and request a snapshot of the active local KDE Wayland
 desktop, send a message and review the last day in the browser timeline.
-Screenadoro provides no remote keyboard or mouse input, audio or server-side image archive.
+ScreenaDoro provides no remote keyboard or mouse input, audio or server-side image archive.
 
-Screenadoro generates its own HTTPS certificate. No domain registration,
+ScreenaDoro generates its own HTTPS certificate. No domain registration,
 external certificate provider or separate enrollment step is needed. Restrict
 the firewall to trusted devices and keep the port off the public internet.
 
@@ -20,7 +20,7 @@ place without the old sudo rule.
 
 Sign in again using the same browser profile and URL to access existing
 history and pins. The old database name is retained for those profiles.
-On first desktop use, Screenadoro moves that user's existing restore token
+On first desktop use, ScreenaDoro moves that user's existing restore token
 to its own state directory. KDE can still request approval. The CLI commands
 are now `screenadoro enroll`, `screenadoro capture` and `screenadoro forget`.
 
@@ -81,7 +81,7 @@ user session before requesting access and around frame acquisition.
 With active UFW, setup detects connected private IPv4 networks on physical
 interfaces. Select an interface if prompted. For example, setup might propose
 
-    ufw allow in on wlan0 from 192.168.1.0/24 to any port 18443 proto tcp comment 'Screenadoro LAN'
+    ufw allow in on wlan0 from 192.168.1.0/24 to any port 18443 proto tcp comment 'ScreenaDoro LAN'
 
 Enter **y** to approve, a narrower source IP or subnet to revise the proposal,
 or **Enter** to leave existing rules alone. For example, enter the viewing
@@ -90,8 +90,9 @@ be within the selected LAN, /16 or narrower. Check the network before accepting.
 The same subnet can occur on another Wi-Fi network. The rule survives reboot.
 
 Setup applies the rule only after local HTTPS responds. It asks before replacing
-a previous rule labeled `Screenadoro LAN` or `Screenpeek LAN`. An identical
-rule keeps its existing label. Earlier `Screenpeek HTTPS` rules or
+a previous managed rule, including earlier labels with the old spelling or
+capitalization. An identical rule keeps its existing label. Earlier
+`Screenpeek HTTPS` rules or
 manually added rules may still allow broader access. Review them separately.
 Setup leaves inactive or absent UFW alone. Skipping the rule does not close
 existing access. With no firewall, the default listener can be widely reachable.
@@ -116,7 +117,7 @@ Numbers change after deletion.
 ### Tailscale
 
 The interface-specific rule does not open tailscale0. LAN and Tailscale can
-coexist, but LAN clients can reach Screenadoro independently of tailnet grants.
+coexist, but LAN clients can reach ScreenaDoro independently of tailnet grants.
 For private [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve)
 access only, skip the LAN rule, remove old allows, set `bind` to `127.0.0.1`
 in /etc/screenadoro/control.json and restart screenadorod. Verify the loopback
@@ -140,7 +141,7 @@ On the first request, the person at the laptop approves sharing and selects
 the display in KDE. Denying the prompt returns no screenshot. KDE may offer
 one-time or persistent access. Each user's restore token stays under their
 own state directory. A successful one-time grant works for that request.
-KDE can ask again after account changes, revocation or expiry. Screenadoro
+KDE can ask again after account changes, revocation or expiry. ScreenaDoro
 posts a notification and keeps the portal sharing indicator intact.
 
 The desktop user can revoke access in KDE. Running `screenadoro forget` as

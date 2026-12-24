@@ -42,8 +42,8 @@ check_sudoers() {
 }
 
 welcome() {
-    echo '=== Screenadoro installer ==='
-    echo 'This will install or update the Screenadoro HTTPS service on this laptop.'
+    echo '=== ScreenaDoro installer ==='
+    echo 'This will install or update the ScreenaDoro HTTPS service on this laptop.'
     confirm 'Continue?'
 }
 
@@ -101,9 +101,9 @@ preflight() {
         fi
     done
     if $migrating; then
-        confirm 'Replace Screenpeek with Screenadoro and transfer its settings, certificate and timeline key?'
+        confirm 'Replace Screenpeek with ScreenaDoro and transfer its settings, certificate and timeline key?'
     elif $existing; then
-        confirm 'Upgrade Screenadoro and replace the installed code, service and helper policy?'
+        confirm 'Upgrade ScreenaDoro and replace the installed code, service and helper policy?'
     fi
 }
 
@@ -355,14 +355,14 @@ main() {
         echo "Keeping the existing listener on $bind."
     fi
     /usr/bin/python -I "$stage/firewall.py" plan "$bind" "$port"
-    confirm "Deploy Screenadoro at https://$host:$port/ and enable the service?"
+    confirm "Deploy ScreenaDoro at https://$host:$port/ and enable the service?"
     save_installation
     deploy
     check_service
     /usr/bin/python -I "$stage/firewall.py" apply
     trap - INT TERM
     trap 'rm -rf -- "$stage"' EXIT
-    echo "Screenadoro is running at https://$host:$port/"
+    echo "ScreenaDoro is running at https://$host:$port/"
     if openssl verify -trusted "$stage/server.crt" -partial_chain -verify_hostname "$host.local" \
             "$stage/server.crt" >/dev/null 2>&1; then
         echo "With mDNS you can also use https://$host.local:$port/"

@@ -29,7 +29,7 @@ class Installer(unittest.TestCase):
                 capture_output=True,
                 check=False,
             )
-            self.assertIn("Screenadoro installer", result.stdout)
+            self.assertIn("ScreenaDoro installer", result.stdout)
             self.assertEqual(result.returncode, expected)
             self.assertEqual("accepted" in result.stdout, expected == 0)
 

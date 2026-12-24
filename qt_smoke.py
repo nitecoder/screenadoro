@@ -14,7 +14,7 @@ def main():
     from PySide6.QtSvgWidgets import QSvgWidget
     from PySide6.QtWidgets import QApplication, QDialog, QPushButton
 
-    app = QApplication(["Screenadoro test"])
+    app = QApplication(["ScreenaDoro test"])
     desktop = backend()
     desktop.active = Mock(return_value="test")
     for mode, expected in (("important", "ack"), ("shark", "ack"), ("important", "closed")):

@@ -40,7 +40,7 @@
     const open = indexedDB.open(name, 2);
     open.onblocked = () => {
       $('storage').hidden = false;
-      $('storage').textContent = 'Close older Screenadoro tabs to upgrade local history.';
+      $('storage').textContent = 'Close older ScreenaDoro tabs to upgrade local history.';
     };
     open.onupgradeneeded = event => {
       if (event.oldVersion === 1) return;
@@ -403,7 +403,7 @@
 
   async function post(path, data) {
     const options = {method:'POST', credentials:'same-origin', cache:'no-store', redirect:'error',
-      headers:{'X-Screenadoro-Request':'1'}};
+      headers:{'X-ScreenaDoro-Request':'1'}};
     if (data) {
       options.headers['Content-Type'] = 'application/json';
       options.body = JSON.stringify(data);

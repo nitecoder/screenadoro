@@ -128,7 +128,7 @@ class Portal:
         # Do not suppress the portal's own screen-sharing indicator.
         self.bus.call_sync("org.freedesktop.Notifications",
             "/org/freedesktop/Notifications", "org.freedesktop.Notifications",
-            "Notify", v("(susssasa{sv}i)", ("Screenadoro", 0,
+            "Notify", v("(susssasa{sv}i)", ("ScreenaDoro", 0,
             icon, title, body, [], {"urgency": v("y", 1), "transient": v("b", transient)},
             8000 if transient else 5000)), GLib.VariantType.new("(u)"),
             Gio.DBusCallFlags.NONE, 5000, None)
@@ -213,10 +213,10 @@ def popup(session, mode, text):
         QVBoxLayout,
     )
 
-    app = QApplication.instance() or QApplication(["Screenadoro"])
+    app = QApplication.instance() or QApplication(["ScreenaDoro"])
     dialog = QDialog()
-    app.setApplicationName("Screenadoro")
-    dialog.setWindowTitle("Screenadoro · Message from home")
+    app.setApplicationName("ScreenaDoro")
+    dialog.setWindowTitle("ScreenaDoro · Message from home")
     dialog.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint)
     layout = QVBoxLayout(dialog)
     layout.setContentsMargins(30, 24, 30, 24)

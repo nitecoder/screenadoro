@@ -18,7 +18,7 @@ Use a benign test desktop and consenting local users. The physical laptop still 
   Login, secure cookie, synthetic JPEG, stale status, denial and logout passed.
   This did not test a user's browser trust settings.
 - An isolated Debian guest used apt dependencies and a test harness for
-  Screenadoro's staging, deployment and readiness functions. The service ran
+  ScreenaDoro's staging, deployment and readiness functions. The service ran
   as screenadorod on loopback. File modes, sudo restrictions, no-session failure,
   upgrade and recovery after deliberately breaking startup passed. Configuration,
   certificate and key checksums remained unchanged.

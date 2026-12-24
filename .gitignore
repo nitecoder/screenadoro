@@ -10,7 +10,7 @@ restore-token*
 *.cer
 *.pfx
 *.p12
-Screenadoro-Codex-Handoff.md
+Screena[Dd]oro-Codex-Handoff.md
 
 # Captures and local artifacts
 screenshots/
@@ -33,7 +33,7 @@ test-results/
 /dist/
 
 # Local review notes and tools
-Screenadoro-review-*.md
+Screena[Dd]oro-review-*.md
 .ruff_cache/
 *.tar.gz
 *.bak

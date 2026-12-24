@@ -9,7 +9,7 @@ const stale = document.getElementById('stale');
 let busy = false,
   imageUrl = null,
   ended = false;
-const headers = { 'X-Screenadoro-Request': '1' };
+const headers = { 'X-ScreenaDoro-Request': '1' };
 const sessionChannel =
   typeof BroadcastChannel === 'function' ? new BroadcastChannel('screenadoro-session') : null;
 if (sessionChannel) sessionChannel.onmessage = () => signedOut();

@@ -1,4 +1,4 @@
-"""LAN-only authenticated Screenadoro service; retains desktop portal consent."""
+"""LAN-only authenticated ScreenaDoro service; retains desktop portal consent."""
 
 import argparse
 import asyncio
@@ -81,7 +81,7 @@ def run_capture():
 
 
 def capture_image():
-    # Fixed command; all permission checks and the visible notification remain in Screenadoro.
+    # Fixed command; all permission checks and the visible notification remain in ScreenaDoro.
     try:
         result = run_capture()
     except OverflowError:

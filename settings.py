@@ -18,7 +18,7 @@ def digest(password, salt):
 
 
 def make_password():
-    first = getpass.getpass("Screenadoro password (minimum 16 characters): ")
+    first = getpass.getpass("ScreenaDoro password (minimum 16 characters): ")
     second = getpass.getpass("Confirm: ")
     if first != second or len(first) < 16 or len(first.encode()) > 256:
         raise SystemExit(
