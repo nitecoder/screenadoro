@@ -8,7 +8,7 @@ Use a benign test desktop and consenting local users. The physical laptop still 
 4. [ ] Check the short hostname and .local URL on macOS and Windows, including after a DHCP change. Verify firewall scope on all interfaces. Compare the SHA-256 fingerprint out of band before trusting the certificate or signing in. Check anonymous rejection, wrong password and successful sign-in. Deny the first KDE request, then manually retry and approve locally. Verify the notification, indicator and image. Check reuse if persistence is granted.
 5. [ ] Switch to a second consenting desktop account. Verify its own authorization is required and the prior account's token is never used. Test a one-time grant, revocation, forgetting a token and cancellation. Confirm denial never retries automatically.
 6. [ ] Check login screen, lock, logout, inactive account and suspend. Confirm no new image while ineligible, graceful failure on detected changes during capture, and an authorized retry after unlock or resume without a daemon restart.
-7. [ ] Test manual refresh, stale label, no timed captures, tab hiding, sign-out during a request, other tabs, idle and absolute expiry. A hidden initial load may require manual Refresh. Verify invalidated sessions cannot fetch new images.
+7. [ ] Test manual refresh, stale label, no timed captures, tab hiding, sign-out during a request, other tabs, idle and absolute expiry. Verify sign-in and reloading the viewer never request a screenshot. Verify invalidated sessions cannot fetch new images.
 8. [ ] Check restart and reboot, permissions and logs. Record owner acceptance before packaging or publication.
 
 ## Isolated test results

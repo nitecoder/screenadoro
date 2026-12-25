@@ -148,8 +148,8 @@ The desktop user can revoke access in KDE. Running `screenadoro forget` as
 that user removes the local restore token. A later request can prompt again.
 Optional `screenadoro enroll` requests persistent approval locally.
 
-Sign-in requests the first screenshot. After that, only **Refresh** requests
-another. If sign-in finishes in a hidden tab, click Refresh when returning.
+Sign-in opens the viewer and saved timeline without taking a screenshot.
+Only **Take screenshot** requests a new image.
 A failed refresh marks the prior image stale. Signing out clears the viewer
 and signals other tabs on the same origin to sign out. Sessions expire after
 20 idle minutes or two hours total. The viewer checks expiration when it

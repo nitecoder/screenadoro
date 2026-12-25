@@ -19,7 +19,7 @@ form.addEventListener('submit', async (e) => {
     });
     if (!r.ok) throw new Error(await r.text());
     password.value = '';
-    location.replace('/view');
+    location.replace('/');
   } catch (e) {
     status.textContent = e.message || 'Sign in failed.';
     password.value = '';

@@ -154,7 +154,3 @@ window.addEventListener('pagehide', () => {
 window.addEventListener('pageshow', (e) => {
   if (e.persisted) location.replace('/');
 });
-if (location.pathname === '/view') {
-  history.replaceState(null, '', '/');
-  document.addEventListener('DOMContentLoaded', capture, { once: true });
-}
