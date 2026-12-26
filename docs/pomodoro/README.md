@@ -2,7 +2,7 @@
 
 Start with [prototype.html](prototype.html). Open the local file in a browser, choose **Start focus** and watch at least two digit changes at real speed. **Try sounds** lets you audition each cue and run a short guided tour. The HTML contains the drawing code and all playback assets. It runs offline and never requests a screenshot.
 
-**Status** — the browser reference is complete. The native timer, status channel and parent integration are planned. Start at P1. Keep these reference files out of the installation archive. The desktop application should use the packaged sounds directly once P5 adds them to the distribution.
+**Status** — the browser reference is complete. A [native P1 preview](../../pomodoro/README.md) is available for desktop testing. The production timer, status channel and parent integration are planned. Keep these reference files out of the installation archive. The desktop application should use the packaged sounds directly once P5 adds them to the distribution.
 
 ## Design reference
 

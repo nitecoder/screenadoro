@@ -43,3 +43,6 @@ Screena[Dd]oro-review-*.md
 /etc/screenpeek/
 Screenpeek-Codex-Handoff.md
 Screenpeek-review-*.md
+
+# Native timer artwork exported from the browser reference
+!/pomodoro/art/*.png
