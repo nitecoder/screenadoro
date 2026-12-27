@@ -2,7 +2,7 @@
 
 Start with [prototype.html](prototype.html). Open the local file in a browser, choose **Start focus** and watch at least two digit changes at real speed. **Try sounds** lets you audition each cue and run a short guided tour. The HTML contains the drawing code and all playback assets. It runs offline and never requests a screenshot.
 
-**Status** — the browser reference is complete. The native timer, status channel and parent integration are planned. Start at P1. Keep these reference files out of the installation archive. The desktop application should use the packaged sounds directly once P5 adds them to the distribution.
+**Status** — the browser reference is complete. A [native P1 preview](../../pomodoro/README.md) is available for desktop testing. The production timer, status channel and parent integration are planned. Keep these reference files out of the installation archive. The desktop application should use the packaged sounds directly once P5 adds them to the distribution.
 
 ## Design reference
 
@@ -61,6 +61,8 @@ Verify the manual-only sign-in change is present before integrating. Never captu
 Merge phase changes into existing encrypted browser history. Record phase and round at capture, message and acknowledgment time separately. Preserve timestamps, links, pins, downloads and existing retention. Test a break starting during a request, delayed acknowledgments, multiple tabs, offline catch-up, account changes and idle logout.
 
 ### P5 — Installation and acceptance
+
+Keep the development virtual environment and requirements-dev.txt out of the installer. Prefer the existing pacman-managed Python, PySide6 and PyGObject packages on CachyOS. The capture helper relies on system GStreamer and PipeWire. A virtual environment cannot resolve conflicts between those native packages. If the timer later needs incompatible Python dependencies, evaluate a timer-only environment built on the target, including upgrade and rollback tests. Keep the capture helper independent of it.
 
 Integrate graphical login startup, manual launch and crash recovery with the installer, upgrades, rollback, removal and Makefile. Preserve existing HTTPS, password, firewall and KDE approval behavior. Package runtime assets only. Test on an isolated Linux guest and then CachyOS with KDE Wayland.
 
