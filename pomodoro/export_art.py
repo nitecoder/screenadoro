@@ -10,8 +10,9 @@ LAYERS = {
     "ripe": "crown(true, false)",
     "beach": "beach(0, false, true)",
     "panel": "trayBeach(true)",
-    "empty": "tomato(0, 0, false, '', skin, false)",
-    "full": "tomato(1, 0, false, '', skin, false)",
+    # Qt draws the minute scale under the fixed pointer.
+    "empty": "tomato(0, 0, false, '', skin, false, false)",
+    "full": "tomato(1, 0, false, '', skin, false, false)",
     "empty-small": "tomato(0, 0, true, '', skin, false)",
     "full-small": "tomato(1, 0, true, '', skin, false)",
 }

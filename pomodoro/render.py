@@ -1,11 +1,11 @@
 """Paint in the same 512-unit coordinate system as the browser prototype."""
-from math import cos, pi, sin
+from math import atan2, ceil, cos, degrees, pi, sin
 from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath, QPen, QRadialGradient
 
-from .timer import digits, ease
+from .timer import FOCUS_SECONDS, digits, ease
 
 ART = Path(__file__).with_name("art")
 BOUNDS = QRectF(0, 0, 512, 512)
@@ -98,8 +98,47 @@ def silhouette(ripe):
     return shape
 
 
+def minute_labels():
+    """Cache outlines so the printed numbers can move by fractions of a pixel."""
+    font = QFont("Arial")
+    font.setBold(True)
+    font.setPixelSize(19)
+    labels = {}
+    for minute in range(0, 60, 5):
+        path = QPainterPath()
+        path.addText(0, 0, font, str(minute))
+        labels[minute] = path.translated(-path.boundingRect().center().x(), 36)
+    return labels
+
+
+def minute_scale(p, labels, seconds):
+    """Project the front half of a 60-minute ring onto the curved lower shell."""
+    center = seconds / 60
+    ink = QColor("#ffefda")
+    p.save()
+    p.setClipPath(silhouette(1), Qt.ClipOperation.IntersectClip)
+    for minute in range(ceil(center - 15), ceil(center + 15)):
+        angle = (minute - center) * pi / 30
+        depth = cos(angle)
+        if depth < .04:
+            continue
+        p.save()
+        p.setOpacity(p.opacity() * ease(depth / .45))
+        p.translate(256 + 201 * sin(angle), 273 + 37 * depth)
+        p.rotate(degrees(atan2(-37 * sin(angle), 201 * depth)))
+        p.scale(depth, .65 + .35 * depth)
+        major = minute % 5 == 0
+        line(p, 0, 0, 0, 16 if major else 8, ink, 3.2 if major else 2)
+        if major:
+            p.fillPath(labels[minute % 60], ink)
+        p.restore()
+    p.restore()
+
+
 class Renderer:
-    def __init__(self):
+    def __init__(self, spin_dial=True):
+        self.spin_dial = spin_dial
+        self.labels = minute_labels()
         self.images = {}
         for name in ("beach", "panel", "leaves", "ripe", "empty", "full", "empty-small", "full-small"):
             image = QImage(str(ART / f"{name}.png"))
@@ -122,6 +161,8 @@ class Renderer:
         p.restore()
         p.setOpacity(ripe)
         p.drawImage(BOUNDS, self.images["empty-small" if mini else "empty"])
+        if not mini:
+            minute_scale(p, self.labels, FOCUS_SECONDS if self.spin_dial else 0)
         p.restore()
         scale = ease((ripe - .25) / .7)
         if scale:
@@ -201,6 +242,12 @@ class Renderer:
                 self.ripen(p, time, mini, ease((flight - .13) / .8))
             else:
                 self.tomato(p, frame, time, mini)
+                if not mini:
+                    # While draining, the hidden countdown rewinds with the fill.
+                    seconds = frame.remaining
+                    if seconds is None:
+                        seconds = FOCUS_SECONDS * (1 - frame.progress)
+                    minute_scale(p, self.labels, seconds if self.spin_dial else 0)
                 p.drawImage(BOUNDS, self.images["ripe" if frame.progress >= 1 else "leaves"])
         else:
             sun(p, frame.progress, time, ease((1 - flight) * 2.35), mini)

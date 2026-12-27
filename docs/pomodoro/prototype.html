@@ -202,7 +202,7 @@ function crown(full,mini){
  path('M251 69Q255 92 249 109',null,hi+'a6',3);
  c.restore()
 }
-function tomato(p,t,small,txt,shape=skin,showLeaves=true){
+function tomato(p,t,small,txt,shape=skin,showLeaves=true,showTicks=true){
  const h=429-326*p,full=p>=.9999;
  c.save();c.clip(shape);
  // Two layers share the same moulded silhouette. Only the lacquer below the meniscus is bright.
@@ -238,7 +238,7 @@ function tomato(p,t,small,txt,shape=skin,showLeaves=true){
    const arc='M50 272 C125 310 387 310 462 272';
    c.save();c.translate(0,3);path(arc,null,'#ffcf993f',4);c.restore();path(arc,null,'#57081395',4.3);
    path('M247 287L256 297L265 287Z','#fff6dc');
-   for(let i=-24;i<=24;i++){
+   if(showTicks)for(let i=-24;i<=24;i++){
      const a=i*.06, x=256+201*sin(a), y=273+37*cos(a), big=i%5===0;
      c.save();c.translate(x,y);c.rotate(Math.atan2(-37*sin(a),201*cos(a)));
      line(0,0,0,(big?15:7)*(.56+.44*cos(a)),'#ffecd9ea',big?3:1.7);

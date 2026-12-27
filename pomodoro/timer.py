@@ -56,6 +56,16 @@ class Preview:
         self.paused = None
         self.warned = False
 
+    def set_speed(self, speed, now):
+        """Preserve elapsed timer time, including when switching while paused."""
+        if speed <= 0:
+            raise ValueError("Speed must be positive")
+        if self.state in ("Focus", "Break"):
+            anchor = now if self.paused is None else self.paused
+            elapsed = (anchor - self.started) * self.speed
+            self.started = anchor - elapsed / speed
+        self.speed = speed
+
     def toggle(self, now):
         if self.state == "Off":
             self.enter("Starting", now)

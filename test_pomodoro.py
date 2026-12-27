@@ -16,6 +16,27 @@ class TimerTests(unittest.TestCase):
         self.assertEqual(digits(.1)[0], "00:10")
         self.assertEqual(digits(0), ("00:00", "00:00", 0))
 
+    def test_change_speed_preserves_elapsed_time_and_reminders(self):
+        t = self.timer
+        t.sample(2)
+        t.set_speed(60, 12)
+        self.assertEqual(t.sample(12)[0].remaining, 1490)
+        self.assertAlmostEqual(t.sample(13)[0].remaining, 1430)
+        self.assertEqual(t.sample(32)[1], "five")
+        t.set_speed(1, 32)
+        frame, cue = t.sample(33)
+        self.assertAlmostEqual(frame.remaining, 289)
+        self.assertIsNone(cue)
+
+    def test_change_speed_while_paused(self):
+        t = self.timer
+        t.sample(2)
+        t.toggle(62)
+        t.set_speed(60, 75)
+        self.assertEqual(t.sample(100)[0].remaining, 1440)
+        t.toggle(100)
+        self.assertEqual(t.sample(101)[0].remaining, 1380)
+
     def test_cycle(self):
         t = self.timer
         self.assertEqual(t.sample(FLIGHT)[1], "start")

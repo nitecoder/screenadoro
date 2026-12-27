@@ -1,4 +1,4 @@
-"""Run with python3 -m pomodoro [--demo]."""
+"""Run with python3 -m pomodoro [--demo | --real-time] [--no-spin-dial]."""
 import argparse
 from pathlib import Path
 import sys
@@ -7,7 +7,7 @@ from time import monotonic
 from PySide6.QtCore import QProcess, QSize, Qt, QTimer
 from PySide6.QtGui import QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QHBoxLayout, QLabel, QMenu, QMessageBox,
+    QApplication, QCheckBox, QComboBox, QHBoxLayout, QLabel, QMenu, QMessageBox,
     QPushButton, QSlider, QSystemTrayIcon, QVBoxLayout, QWidget,
 )
 
@@ -42,9 +42,9 @@ class Dial(QWidget):
 
 
 class Window(QWidget):
-    def __init__(self, demo=False):
+    def __init__(self, demo=False, spin_dial=True):
         super().__init__()
-        self.setWindowTitle("ScreenaDoro" + (" · Preview 60×" if demo else ""))
+        self.setWindowTitle("ScreenaDoro · Preview")
         self.setStyleSheet("""
             QWidget { background: #fcf9f1; color: #26362d; font-size: 14px; }
             QLabel { font-size: 17px; font-weight: 600; }
@@ -58,7 +58,17 @@ class Window(QWidget):
             QMenu::item:selected { background: #dedacd; }
         """)
         self.timer = Preview(60 if demo else 1)
-        self.dial = Dial(Renderer())
+        self.dial = Dial(Renderer(spin_dial))
+        self.speed = QComboBox()
+        self.speed.setAccessibleName("Preview speed")
+        self.speed.addItem("Real time", 1)
+        self.speed.addItem("60× preview", 60)
+        self.speed.setCurrentIndex(int(demo))
+        self.speed.currentIndexChanged.connect(self.change_speed)
+        self.spin = QCheckBox("Rotate dial")
+        self.spin.setToolTip("Move the minute scale under the pointer as focus time runs down")
+        self.spin.setChecked(spin_dial)
+        self.spin.toggled.connect(self.change_dial)
         self.label = QLabel()
         self.label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.action = QPushButton()
@@ -89,6 +99,11 @@ class Window(QWidget):
         buttons.addStretch()
         layout.addLayout(buttons)
         layout.addSpacing(12)
+        preview = QHBoxLayout()
+        preview.addWidget(self.speed)
+        preview.addStretch()
+        preview.addWidget(self.spin)
+        layout.addLayout(preview)
         options = QHBoxLayout()
         options.addWidget(self.pin)
         options.addStretch()
@@ -107,6 +122,14 @@ class Window(QWidget):
         self.tick.timeout.connect(self.update_frame)
         self.update_frame()
         self.tray.show()
+
+    def change_speed(self):
+        self.timer.set_speed(self.speed.currentData(), monotonic())
+        self.update_frame()
+
+    def change_dial(self, checked):
+        self.dial.renderer.spin_dial = checked
+        self.dial.update()
 
     def pin_window(self, checked):
         self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, checked)
@@ -213,11 +236,16 @@ class Window(QWidget):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--demo", action="store_true", help="Run the countdown at 60×")
+    speed = parser.add_mutually_exclusive_group()
+    speed.add_argument("--demo", action="store_true", help="Start the countdown at 60×")
+    speed.add_argument("--real-time", action="store_false", dest="demo",
+                       help="Use real time (default)")
+    parser.add_argument("--spin-dial", action=argparse.BooleanOptionalAction, default=True,
+                        help="Rotate the minute scale during focus (default on)")
     args = parser.parse_args()
     app = QApplication([sys.argv[0]])
     app.setApplicationName("ScreenaDoro")
-    window = Window(args.demo)
+    window = Window(args.demo, args.spin_dial)
     app.aboutToQuit.connect(window.audio.kill)
     window.show()
     sys.exit(app.exec())
