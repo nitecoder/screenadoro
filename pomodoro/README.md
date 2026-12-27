@@ -1,9 +1,17 @@
 # Native timer preview
 
-From the repository root, use Python with PySide6 Essentials installed.
+From the repository root, create a development environment once per worktree.
 
-    python3 -m pomodoro --demo
-    python3 -m pomodoro
+    python3 -m venv .venv
+    .venv/bin/python -m pip install -r requirements-dev.txt
+
+Run the preview directly, without activating the environment.
+
+    .venv/bin/python -m pomodoro --demo
+    .venv/bin/python -m pomodoro
+
+Alternatively run `source .venv/bin/activate` in a new shell and use `python`.
+The environment is ignored by Git. Recreate it after moving the worktree or replacing the underlying Python installation.
 
 The demo runs a 25-minute focus in 25 seconds and a 5-minute break in 5 seconds. Transitions run at their normal speed. Use the second command for real time. The timer starts Off. Click **Start focus**, pause or resume, and **End session** to return to the beach. When a break finishes the timer waits for you.
 
@@ -13,8 +21,8 @@ Sound uses the handoff WAVs via pw-play on Linux or afplay on macOS. The checkbo
 
 ## Checks
 
-    python3 -m unittest test_pomodoro
-    python3 -m pomodoro.smoke
+    .venv/bin/python -m unittest test_pomodoro
+    .venv/bin/python -m pomodoro.smoke
 
 The smoke check uses the offscreen Qt platform with a simulated tray and muted sound. On Plasma, verify the real tray at 22 and 32 pixels, hover time, hide and restore, pinning, sound, and quitting while active. Check CPU use with the window hidden.
 
@@ -22,4 +30,4 @@ The smoke check uses the offscreen Qt platform with a simulated tray and muted s
 
 The [browser reference](../docs/pomodoro/prototype.html) contains the source drawing routines. The checked-in transparent layers in art/ keep Chrome out of the runtime. Qt paints the animated parts, including the liquid boundary, sun, morph, rays and countdown. To regenerate only the static layers with Playwright and Chrome installed, run the following from the repository root and review the resulting image changes.
 
-    python3 pomodoro/export_art.py
+    .venv/bin/python pomodoro/export_art.py

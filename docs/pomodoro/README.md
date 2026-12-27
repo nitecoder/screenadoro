@@ -62,6 +62,8 @@ Merge phase changes into existing encrypted browser history. Record phase and ro
 
 ### P5 — Installation and acceptance
 
+Keep the development virtual environment and requirements-dev.txt out of the installer. Prefer the existing pacman-managed Python, PySide6 and PyGObject packages on CachyOS. The capture helper relies on system GStreamer and PipeWire. A virtual environment cannot resolve conflicts between those native packages. If the timer later needs incompatible Python dependencies, evaluate a timer-only environment built on the target, including upgrade and rollback tests. Keep the capture helper independent of it.
+
 Integrate graphical login startup, manual launch and crash recovery with the installer, upgrades, rollback, removal and Makefile. Preserve existing HTTPS, password, firewall and KDE approval behavior. Package runtime assets only. Test on an isolated Linux guest and then CachyOS with KDE Wayland.
 
 **Release check** — close, quit, crash and restart the timer while the viewer stays open. Confirm no automatic captures, accurate availability, manual screenshots and messages with the timer absent, and normal denial when locked or permission is refused. Verify no respawn after intentional Quit, bounded recovery after crashes and a single instance at the next login. Test switching desktop users without leaking state.

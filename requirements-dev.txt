@@ -1,0 +1,6 @@
+# Native timer and offscreen Qt checks
+PySide6-Essentials==6.12.1
+
+# Browser smoke test and artwork export (requires local Chrome)
+playwright==1.66.1
+uvicorn==0.58.0
