@@ -104,21 +104,28 @@ def minute_labels():
     font.setBold(True)
     font.setPixelSize(19)
     labels = {}
-    for minute in range(0, 60, 5):
+    for minute in range(60):
         path = QPainterPath()
         path.addText(0, 0, font, str(minute))
         labels[minute] = path.translated(-path.boundingRect().center().x(), 36)
     return labels
 
 
+# Magnify the section under the pointer. A full 60-minute ring moves only
+# 0.24 pixels per second at the default window size.
+VISIBLE_MINUTES = 6
+TICKS_PER_MINUTE = 6
+
+
 def minute_scale(p, labels, seconds):
-    """Project the front half of a 60-minute ring onto the curved lower shell."""
-    center = seconds / 60
+    """Move a curved strip past the pointer using unrounded countdown time."""
+    center = seconds * TICKS_PER_MINUTE / 60
+    span = VISIBLE_MINUTES * TICKS_PER_MINUTE
     ink = QColor("#ffefda")
     p.save()
     p.setClipPath(silhouette(1), Qt.ClipOperation.IntersectClip)
-    for minute in range(ceil(center - 15), ceil(center + 15)):
-        angle = (minute - center) * pi / 30
+    for tick in range(ceil(center - span / 2), ceil(center + span / 2)):
+        angle = (tick - center) * pi / span
         depth = cos(angle)
         if depth < .04:
             continue
@@ -127,10 +134,12 @@ def minute_scale(p, labels, seconds):
         p.translate(256 + 201 * sin(angle), 273 + 37 * depth)
         p.rotate(degrees(atan2(-37 * sin(angle), 201 * depth)))
         p.scale(depth, .65 + .35 * depth)
-        major = minute % 5 == 0
-        line(p, 0, 0, 0, 16 if major else 8, ink, 3.2 if major else 2)
-        if major:
+        minute, part = divmod(tick, TICKS_PER_MINUTE)
+        if part == 0:
+            line(p, 0, 0, 0, 16, ink, 3.2)
             p.fillPath(labels[minute % 60], ink)
+        else:
+            line(p, 0, 0, 0, 11 if part == TICKS_PER_MINUTE // 2 else 6, ink, 2)
         p.restore()
     p.restore()
 

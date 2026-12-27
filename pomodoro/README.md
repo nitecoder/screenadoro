@@ -15,7 +15,7 @@ The environment is ignored by Git. Recreate it after moving the worktree or repl
 
 The demo runs a 25-minute focus in 25 seconds and a 5-minute break in 5 seconds. Transitions run at their normal speed. Use the second command for real time (also the default). Switch between **Real time** and **60× preview** in the window, even during a paused session. This preserves progress and keeps the animations at normal speed.
 
-**Rotate dial** moves the minute marks continuously under the fixed pointer during focus. The pointer starts at 25 and reaches 0 at completion. The digits still round up to the next ten seconds. Pause freezes the scale. Clear the checkbox or launch with `--no-spin-dial` to hold the scale at zero. The tray icon keeps its simplified artwork.
+**Rotate dial** moves the minute marks continuously under the fixed pointer during focus. The pointer starts at 25 and reaches 0 at completion. The enlarged scale labels every minute, with a longer mark at 30 seconds and fine marks every 10 seconds. The digits still round up to the next ten seconds. Pause freezes the scale. Clear the checkbox or launch with `--no-spin-dial` to hold the scale at zero. The tray icon keeps its simplified artwork.
 
 The timer starts Off. Click **Start focus**, pause or resume, and **End session** to return to the beach. When a break finishes the timer waits for you.
 
